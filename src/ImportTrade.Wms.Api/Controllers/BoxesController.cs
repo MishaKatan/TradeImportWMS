@@ -1,0 +1,75 @@
+using ImportTrade.Wms.Api.Common;
+using ImportTrade.Wms.Api.Dtos;
+using ImportTrade.Wms.Api.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace ImportTrade.Wms.Api.Controllers;
+
+[ApiController]
+[Route("api/boxes")]
+[Authorize]
+public class BoxesController(IBoxService boxes) : ControllerBase
+{
+    [HttpGet("{id:guid}")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public Task<BoxDetailDto> Get(Guid id, CancellationToken ct) => boxes.GetAsync(id, ct);
+
+    /// <summary>Поиск коробки по отсканированному QR. Точка входа для всех операций со сканером.</summary>
+    [HttpGet("by-code/{code}")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public Task<BoxDetailDto> GetByCode(string code, CancellationToken ct) => boxes.GetByMarkingCodeAsync(code, ct);
+
+    /// <summary>Наклейка этикетки: присвоение кода из внешней системы маркировки.</summary>
+    [HttpPost("{id:guid}/marking")]
+    [Authorize(Roles = Roles.StorekeeperOrAdmin)]
+    public async Task<IActionResult> AssignMarking(Guid id, AssignMarkingRequest req, CancellationToken ct)
+    {
+        await boxes.AssignMarkingAsync(id, req, ct);
+        return NoContent();
+    }
+
+    /// <summary>Перевыпуск QR. Коробка остаётся прежней, меняется только этикетка.</summary>
+    [HttpPost("{id:guid}/marking/reissue")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public async Task<IActionResult> ReissueMarking(Guid id, ReissueMarkingRequest req, CancellationToken ct)
+    {
+        await boxes.ReissueMarkingAsync(id, req, ct);
+        return NoContent();
+    }
+
+    /// <summary>Обмер коробки. Объём рассчитывается автоматически.</summary>
+    [HttpPost("{id:guid}/dimensions")]
+    [Authorize(Roles = Roles.StorekeeperOrAdmin)]
+    public async Task<IActionResult> SetDimensions(Guid id, SetDimensionsRequest req, CancellationToken ct)
+    {
+        await boxes.SetDimensionsAsync(id, req, ct);
+        return NoContent();
+    }
+
+    /// <summary>Запрос места на складе у ERP.</summary>
+    [HttpPost("{id:guid}/request-location")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public async Task<IActionResult> RequestLocation(Guid id, CancellationToken ct)
+    {
+        await boxes.RequestStorageLocationAsync(id, ct);
+        return NoContent();
+    }
+
+    /// <summary>Объединение коробок в пул после переупаковки.</summary>
+    [HttpPost("pools")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public async Task<IActionResult> CreatePool(CreatePoolRequest req, CancellationToken ct)
+    {
+        var id = await boxes.CreatePoolAsync(req, ct);
+        return CreatedAtAction(nameof(Get), new { id }, new { id });
+    }
+
+    [HttpPost("pools/{id:guid}/dissolve")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public async Task<IActionResult> DissolvePool(Guid id, CancellationToken ct)
+    {
+        await boxes.DissolvePoolAsync(id, ct);
+        return NoContent();
+    }
+}
