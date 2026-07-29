@@ -1,5 +1,6 @@
 using ImportTrade.Wms.Api.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace ImportTrade.Wms.Api.Data;
 
@@ -66,7 +67,7 @@ public class WmsDbContext(DbContextOptions<WmsDbContext> options) : DbContext(op
             e.Property(x => x.TotalWeightKg).HasPrecision(12, 3);
             e.Ignore(x => x.AverageBoxWeightKg);
             // Оптимистичная блокировка поверх системной колонки PostgreSQL.
-            e.UseXminAsConcurrencyToken();
+            UseXminAsConcurrencyToken(e);
         });
 
         b.Entity<Box>(e =>
@@ -88,7 +89,7 @@ public class WmsDbContext(DbContextOptions<WmsDbContext> options) : DbContext(op
             e.HasOne(x => x.OrderLine).WithMany().HasForeignKey(x => x.OrderLineId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.ParentBox).WithMany(x => x.ChildBoxes).HasForeignKey(x => x.ParentBoxId).OnDelete(DeleteBehavior.Restrict);
 
-            e.UseXminAsConcurrencyToken();
+            UseXminAsConcurrencyToken(e);
         });
 
         b.Entity<BoxMarking>(e =>
@@ -156,7 +157,7 @@ public class WmsDbContext(DbContextOptions<WmsDbContext> options) : DbContext(op
             e.Property(x => x.VehicleNumber).HasMaxLength(50);
             e.Property(x => x.DriverName).HasMaxLength(200);
             e.Property(x => x.SealNumber).HasMaxLength(100);
-            e.UseXminAsConcurrencyToken();
+            UseXminAsConcurrencyToken(e);
         });
 
         b.Entity<ShipmentBox>(e =>
@@ -190,6 +191,15 @@ public class WmsDbContext(DbContextOptions<WmsDbContext> options) : DbContext(op
             foreach (var prop in entity.GetProperties())
                 prop.SetColumnName(ToSnakeCase(prop.GetColumnName()));
     }
+
+    // Npgsql-провайдер убрал UseXminAsConcurrencyToken() начиная с 9.0.
+    // Настраиваем системную колонку xmin вручную — поведение то же самое.
+    private static void UseXminAsConcurrencyToken<T>(EntityTypeBuilder<T> e) where T : class =>
+        e.Property<uint>("xmin")
+            .HasColumnName("xmin")
+            .HasColumnType("xid")
+            .ValueGeneratedOnAddOrUpdate()
+            .IsConcurrencyToken();
 
     private static string ToSnakeCase(string name)
     {
