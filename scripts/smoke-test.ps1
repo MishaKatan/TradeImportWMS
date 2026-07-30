@@ -8,8 +8,8 @@
 
     Требуется чистая демо-база: приложение запущено с SeedDemoData=true, акт ORD-1042/1
     ещё не в работе. Для повторного прогона:
-        docker compose down -v; docker compose up -d
-        dotnet run --project src/ImportTrade.Wms.Api
+        docker compose down -v
+        docker compose up -d --wait
 
 .EXAMPLE
     pwsh scripts/smoke-test.ps1
@@ -147,7 +147,7 @@ if (-not $delivery) {
     Fail "Акт $ActNumber не найден в списке. Нужна демо-база: appsettings.Development.json, SeedDemoData=true."
 }
 if ($delivery.status -ne 'AwaitingArrival') {
-    Fail ("Акт {0} уже в статусе {1}. Сценарий рассчитан на чистую базу: docker compose down -v && docker compose up -d, затем перезапустить приложение." -f $ActNumber, $delivery.status)
+    Fail ("Акт {0} уже в статусе {1}. Сценарий рассчитан на чистую базу: docker compose down -v, затем docker compose up -d --wait." -f $ActNumber, $delivery.status)
 }
 $deliveryId = $delivery.id
 Ok "акт $ActNumber найден, план $($delivery.plannedBoxCount) мест, статус $($delivery.status)"

@@ -14,5 +14,30 @@ services:
       interval: 5s
       retries: 10
 
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Development включает SeedDemoData из appsettings.Development.json.
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      # Внутри сети compose база доступна по имени сервиса, а не по localhost.
+      ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=wms;Username=postgres;Password=postgres"
+    ports:
+      - "5000:8080"
+    volumes:
+      - wms-photos:/app/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
 volumes:
   wms-pg:
+  wms-photos:

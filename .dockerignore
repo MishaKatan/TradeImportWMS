@@ -1,0 +1,19 @@
+# Артефакты сборки с хоста в образ попадать не должны.
+**/bin/
+**/obj/
+
+# Фотографии — это данные, а не часть образа.
+**/storage/
+
+.git/
+.gitignore
+.vs/
+.idea/
+*.user
+
+docs/
+scripts/
+*.md
+Dockerfile
+.dockerignore
+docker-compose.yml

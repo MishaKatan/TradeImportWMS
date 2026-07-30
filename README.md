@@ -6,14 +6,43 @@ ASP.NET Core на .NET 10, PostgreSQL, EF Core с миграциями, Swagger 
 ## Запуск
 
 ```bash
-docker compose up -d postgres
-cd src/ImportTrade.Wms.Api
-dotnet tool install --global dotnet-ef      # один раз
-dotnet ef migrations add Initial
-dotnet run
+docker compose up -d --wait
 ```
 
-Миграции применяются автоматически при старте. Swagger: `http://localhost:5000/swagger`.
+Поднимаются два контейнера: `postgres` и `api`. Приложение само применяет миграции при
+старте и создаёт демо-данные. Swagger: `http://localhost:5000/swagger`.
+
+| Команда | Что делает |
+|---|---|
+| `docker compose up -d --wait` | поднять всё и дождаться, пока оба контейнера станут healthy |
+| `docker compose up -d --build api` | пересобрать образ после правок кода и перезапустить |
+| `docker compose logs -f api` | лог приложения, включая отправку в ERP через outbox |
+| `docker compose down` | остановить, данные сохранить |
+| `docker compose down -v` | остановить и удалить базу вместе с фотографиями |
+
+Данные живут в named volumes: база в `wms-pg`, фотографии в `wms-photos`. Перезапуск
+стека их не теряет, удаляет только `down -v`.
+
+### Запуск без контейнера
+
+Тоже поддерживается: в `appsettings.json` строка подключения указывает на `localhost`, а в
+compose она переопределяется переменной `ConnectionStrings__Postgres`.
+
+```bash
+docker compose up -d postgres
+dotnet run --project src/ImportTrade.Wms.Api
+```
+
+Важно: приложение применяет миграции только при старте. Если контейнер с базой
+пересоздавался, локально запущенное приложение нужно перезапустить — иначе оно будет
+обращаться к базе без схемы и отвечать 500.
+
+Новые миграции создаются локально, в контейнере SDK нет:
+
+```bash
+dotnet tool install --global dotnet-ef --version 10.0.0   # один раз
+dotnet ef migrations add ИмяИзменения --project src/ImportTrade.Wms.Api
+```
 
 Демонстрационные учётные записи (создаются при первом запуске), пароль у всех `Passw0rd!`:
 
@@ -43,7 +72,13 @@ dotnet run
 13. Перелогиниться под `keeper`.
 14. `POST /api/shipments` → `POST /api/shipments/{id}/load` по каждому коду → `POST /api/photos` с `kind=Seal` → `POST /api/shipments/{id}/seal` → `POST /api/shipments/{id}/depart`.
 
-В логе приложения видно, как сообщения уходят в ERP через outbox.
+В логе приложения (`docker compose logs -f api`) видно, как сообщения уходят в ERP через outbox.
+
+Весь этот сценарий целиком, вместе с негативными проверками, прогоняется одной командой:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test.ps1
+```
 
 ## Структура
 
@@ -93,4 +128,8 @@ Common            ошибки, middleware, текущий пользовате�
 
 ## Дальше
 
-Не покрыто и требует решений: тесты, докеризация приложения, роль руководителя склада, права на исправление уже отправленных данных, печать этикеток, приёмка в РФ и всё, что идёт после отгрузки из Китая.
+Не покрыто и требует решений: тесты, роль руководителя склада, права на исправление уже отправленных данных, печать этикеток, приёмка в РФ и всё, что идёт после отгрузки из Китая.
+
+Образ собран для локальной работы: `ASPNETCORE_ENVIRONMENT=Development`, пароль базы и
+`Jwt:SigningKey` лежат прямо в compose и `appsettings.json`. Перед любым внешним контуром
+это выносится в секреты, а окружение меняется на Production.
