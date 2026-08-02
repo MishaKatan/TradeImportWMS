@@ -14,7 +14,7 @@ public class InspectionItem
     public Guid OrderLineId { get; set; }
     public OrderLine OrderLine { get; set; } = null!;
 
-    /// <summary>Сколько штук должно быть по плану. Копируется из OrderLine.UnitsPerBox на момент досмотра.</summary>
+    /// <summary>Сколько штук должно быть по плану. Копируется из OrderLine.UnitsPerCarton на момент досмотра.</summary>
     public int PlannedQuantity { get; set; }
 
     /// <summary>Сколько штук фактически. Заполняет досмотрщик.</summary>

@@ -10,12 +10,23 @@ public record CreateUserRequest([Required] string Login, [Required] string Passw
 public record UserDto(Guid Id, string Login, string FullName, string Role, bool IsActive);
 
 // ---------- Приём заявки из ERP ----------
+// Состав полей повторяет выгрузку клиента, см. docs/erp-order-contract.md.
+// Единицы измерения зашиты в имена полей: в исходной таблице они нигде не подписаны.
 public record ErpOrderLineDto(
     string? ErpLineId,
+    [Required] string FactoryArticle,
+    string? ShippingMark,
     [Required] string ProductName,
+    string? ProductNameRu,
     string? PhotoUrl,
-    [Range(0, 100000)] int PlannedBoxCount,
-    [Range(0, 1000000)] int UnitsPerBox,
+    [Range(0, 100000)] int CartonCount,
+    [Range(0, 1000000)] int UnitsPerCarton,
+    [Range(0, 10000)] decimal? CartonLengthCm,
+    [Range(0, 10000)] decimal? CartonWidthCm,
+    [Range(0, 10000)] decimal? CartonHeightCm,
+    [Range(0, 100000)] decimal? CartonGrossWeightKg,
+    string? Material,
+    string? SpecialNote,
     string? TnVedCode,
     bool RequiresChestnyZnak,
     bool RequiresExtraPackaging);
@@ -23,6 +34,8 @@ public record ErpOrderLineDto(
 public record ErpOrderWebhookRequest(
     [Required] string ErpOrderId,
     [Required] string ClientName,
+    DateOnly? ShipmentDate,
+    string? OriginCity,
     [Required] List<ErpOrderLineDto> Lines);
 
 // ---------- Поставки (акты) ----------
@@ -38,8 +51,18 @@ public record DeliveryDetailDto(
     DateTimeOffset? ClosedAt, bool IsLocked, Guid? LockedByUserId,
     List<OrderLineDto> PlannedLines, List<BoxListItemDto> Boxes);
 
+/// <summary>
+/// Плановая позиция заявки. Производные величины (объём коробки, объём и вес по позиции)
+/// считаются на лету и в базе не хранятся.
+/// </summary>
 public record OrderLineDto(
-    Guid Id, string ProductName, string? PhotoUrl, int PlannedBoxCount, int UnitsPerBox,
+    Guid Id, string FactoryArticle, string? ShippingMark,
+    string ProductName, string? ProductNameRu, string? PhotoUrl,
+    int CartonCount, int UnitsPerCarton, int PlannedTotalUnits,
+    decimal? CartonLengthCm, decimal? CartonWidthCm, decimal? CartonHeightCm,
+    decimal? CartonVolumeM3, decimal? PlannedTotalVolumeM3,
+    decimal? CartonGrossWeightKg, decimal? PlannedGrossWeightKg,
+    string? Material, string? SpecialNote,
     string? TnVedCode, bool RequiresChestnyZnak, bool RequiresExtraPackaging);
 
 public record CreateDeliveryRequest([Required] Guid OrderId, int PlannedBoxCount, string? VehicleNumber, string? DriverName);

@@ -49,44 +49,82 @@ public class OrderIntakeService(WmsDbContext db, IOrderRepository orders) : IOrd
         else
         {
             order.ClientName = req.ClientName;
-            // Строки, по которым уже начата работа, не трогаем — просто пересобираем справочную часть.
-            db.OrderLines.RemoveRange(order.Lines.Where(l => l.ErpLineId is not null &&
-                req.Lines.All(rl => rl.ErpLineId != l.ErpLineId)));
+            await RemoveVanishedLinesAsync(order, req, ct);
         }
+
+        order.ShipmentDate = req.ShipmentDate;
+        order.OriginCity = req.OriginCity;
 
         foreach (var line in req.Lines)
         {
-            var existing = line.ErpLineId is null
-                ? null
-                : order.Lines.FirstOrDefault(l => l.ErpLineId == line.ErpLineId);
+            var key = LineKey(line.ErpLineId, line.FactoryArticle);
+            var existing = order.Lines.FirstOrDefault(l => LineKey(l.ErpLineId, l.FactoryArticle) == key);
 
             if (existing is null)
             {
-                order.Lines.Add(new OrderLine
-                {
-                    ErpLineId = line.ErpLineId,
-                    ProductName = line.ProductName,
-                    PhotoUrl = line.PhotoUrl,
-                    PlannedBoxCount = line.PlannedBoxCount,
-                    UnitsPerBox = line.UnitsPerBox,
-                    TnVedCode = line.TnVedCode,
-                    RequiresChestnyZnak = line.RequiresChestnyZnak,
-                    RequiresExtraPackaging = line.RequiresExtraPackaging
-                });
+                existing = new OrderLine { ErpLineId = line.ErpLineId, FactoryArticle = line.FactoryArticle };
+                order.Lines.Add(existing);
             }
-            else
-            {
-                existing.ProductName = line.ProductName;
-                existing.PhotoUrl = line.PhotoUrl;
-                existing.PlannedBoxCount = line.PlannedBoxCount;
-                existing.UnitsPerBox = line.UnitsPerBox;
-                existing.TnVedCode = line.TnVedCode;
-                existing.RequiresChestnyZnak = line.RequiresChestnyZnak;
-                existing.RequiresExtraPackaging = line.RequiresExtraPackaging;
-            }
+
+            existing.ErpLineId = line.ErpLineId;
+            existing.FactoryArticle = line.FactoryArticle;
+            existing.ShippingMark = line.ShippingMark;
+            existing.ProductName = line.ProductName;
+            existing.ProductNameRu = line.ProductNameRu;
+            existing.PhotoUrl = line.PhotoUrl;
+            existing.CartonCount = line.CartonCount;
+            existing.UnitsPerCarton = line.UnitsPerCarton;
+            existing.CartonLengthCm = line.CartonLengthCm;
+            existing.CartonWidthCm = line.CartonWidthCm;
+            existing.CartonHeightCm = line.CartonHeightCm;
+            existing.CartonGrossWeightKg = line.CartonGrossWeightKg;
+            existing.Material = line.Material;
+            existing.SpecialNote = line.SpecialNote;
+            existing.TnVedCode = line.TnVedCode;
+            existing.RequiresChestnyZnak = line.RequiresChestnyZnak;
+            existing.RequiresExtraPackaging = line.RequiresExtraPackaging;
         }
 
         await db.SaveChangesAsync(ct);
         return order.Id;
+    }
+
+    /// <summary>
+    /// Ключ позиции при повторной выгрузке: собственный идентификатор ERP, если он есть,
+    /// иначе заводской артикул. Отгрузочная маркировка ключом быть не может — в разобранной
+    /// заявке она пуста у 42 строк из 134.
+    /// ВОПРОС ОТКРЫТ: подтвердить у заказчика, что именно ERP считает ключом строки.
+    /// </summary>
+    private static string LineKey(string? erpLineId, string factoryArticle) =>
+        string.IsNullOrWhiteSpace(erpLineId) ? $"art:{factoryArticle}" : $"erp:{erpLineId}";
+
+    /// <summary>
+    /// Позиции, пропавшие из новой выгрузки, убираем — но только те, по которым ещё не начата
+    /// работа: на строку заявки ссылаются карточки коробок и строки досмотра.
+    /// </summary>
+    private async Task RemoveVanishedLinesAsync(Order order, ErpOrderWebhookRequest req, CancellationToken ct)
+    {
+        var incoming = req.Lines.Select(l => LineKey(l.ErpLineId, l.FactoryArticle)).ToHashSet();
+
+        var vanished = order.Lines
+            .Where(l => !incoming.Contains(LineKey(l.ErpLineId, l.FactoryArticle)))
+            .Select(l => l.Id)
+            .ToList();
+
+        if (vanished.Count == 0) return;
+
+        var usedByBoxes = await db.Boxes
+            .Where(b => b.OrderLineId.HasValue && vanished.Contains(b.OrderLineId.Value))
+            .Select(b => b.OrderLineId!.Value)
+            .ToListAsync(ct);
+
+        var usedByInspections = await db.InspectionItems
+            .Where(i => vanished.Contains(i.OrderLineId))
+            .Select(i => i.OrderLineId)
+            .ToListAsync(ct);
+
+        var inUse = usedByBoxes.Concat(usedByInspections).ToHashSet();
+
+        db.OrderLines.RemoveRange(order.Lines.Where(l => vanished.Contains(l.Id) && !inUse.Contains(l.Id)));
     }
 }

@@ -18,7 +18,7 @@
 [CmdletBinding()]
 param(
     [string]$BaseUrl = 'http://localhost:5000',
-    [string]$ActNumber = 'ORD-1042/1',
+    [string]$ActNumber = 'ALINA-2026-06-19-YIWU/1',
     [string]$MarkingCode = 'BOX-0001',
     [string]$Password = 'Passw0rd!',
     # Имя контейнера postgres для проверки outbox. Пустая строка — проверку пропустить.

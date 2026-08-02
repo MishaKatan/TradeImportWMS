@@ -66,7 +66,7 @@ public class InspectionService(
             inspection.Items.Add(new InspectionItem
             {
                 OrderLineId = line.Id,
-                PlannedQuantity = line.UnitsPerBox,
+                PlannedQuantity = line.UnitsPerCarton,
                 ChestnyZnakRequired = line.RequiresChestnyZnak
             });
         }

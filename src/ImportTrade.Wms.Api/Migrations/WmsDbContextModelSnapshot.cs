@@ -529,9 +529,18 @@ namespace ImportTrade.Wms.Api.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("erp_order_id");
 
+                    b.Property<string>("OriginCity")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("origin_city");
+
                     b.Property<DateTimeOffset>("ReceivedFromErpAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("received_from_erp_at");
+
+                    b.Property<DateOnly?>("ShipmentDate")
+                        .HasColumnType("date")
+                        .HasColumnName("shipment_date");
 
                     b.Property<int>("Status")
                         .HasColumnType("integer")
@@ -552,10 +561,45 @@ namespace ImportTrade.Wms.Api.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<int>("CartonCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("carton_count");
+
+                    b.Property<decimal?>("CartonGrossWeightKg")
+                        .HasPrecision(12, 3)
+                        .HasColumnType("numeric(12,3)")
+                        .HasColumnName("carton_gross_weight_kg");
+
+                    b.Property<decimal?>("CartonHeightCm")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("carton_height_cm");
+
+                    b.Property<decimal?>("CartonLengthCm")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("carton_length_cm");
+
+                    b.Property<decimal?>("CartonWidthCm")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("carton_width_cm");
+
                     b.Property<string>("ErpLineId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("erp_line_id");
+
+                    b.Property<string>("FactoryArticle")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("factory_article");
+
+                    b.Property<string>("Material")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("material");
 
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uuid")
@@ -566,15 +610,16 @@ namespace ImportTrade.Wms.Api.Migrations
                         .HasColumnType("character varying(1000)")
                         .HasColumnName("photo_url");
 
-                    b.Property<int>("PlannedBoxCount")
-                        .HasColumnType("integer")
-                        .HasColumnName("planned_box_count");
-
                     b.Property<string>("ProductName")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("product_name");
+
+                    b.Property<string>("ProductNameRu")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("product_name_ru");
 
                     b.Property<bool>("RequiresChestnyZnak")
                         .HasColumnType("boolean")
@@ -584,18 +629,30 @@ namespace ImportTrade.Wms.Api.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("requires_extra_packaging");
 
+                    b.Property<string>("ShippingMark")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("shipping_mark");
+
+                    b.Property<string>("SpecialNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("special_note");
+
                     b.Property<string>("TnVedCode")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
                         .HasColumnName("tn_ved_code");
 
-                    b.Property<int>("UnitsPerBox")
+                    b.Property<int>("UnitsPerCarton")
                         .HasColumnType("integer")
-                        .HasColumnName("units_per_box");
+                        .HasColumnName("units_per_carton");
 
                     b.HasKey("Id");
 
                     b.HasIndex("OrderId", "ErpLineId");
+
+                    b.HasIndex("OrderId", "FactoryArticle");
 
                     b.ToTable("order_lines", (string)null);
                 });

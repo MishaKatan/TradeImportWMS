@@ -39,6 +39,8 @@ namespace ImportTrade.Wms.Api.Migrations
                     erp_order_id = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
                     client_name = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
                     status = table.Column<int>(type: "integer", nullable: false),
+                    shipment_date = table.Column<DateOnly>(type: "date", nullable: true),
+                    origin_city = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
                     received_from_erp_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                     created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
                 },
@@ -144,10 +146,19 @@ namespace ImportTrade.Wms.Api.Migrations
                     id = table.Column<Guid>(type: "uuid", nullable: false),
                     order_id = table.Column<Guid>(type: "uuid", nullable: false),
                     erp_line_id = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: true),
+                    factory_article = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    shipping_mark = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
                     product_name = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    product_name_ru = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
                     photo_url = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
-                    planned_box_count = table.Column<int>(type: "integer", nullable: false),
-                    units_per_box = table.Column<int>(type: "integer", nullable: false),
+                    carton_count = table.Column<int>(type: "integer", nullable: false),
+                    units_per_carton = table.Column<int>(type: "integer", nullable: false),
+                    carton_length_cm = table.Column<decimal>(type: "numeric(10,2)", precision: 10, scale: 2, nullable: true),
+                    carton_width_cm = table.Column<decimal>(type: "numeric(10,2)", precision: 10, scale: 2, nullable: true),
+                    carton_height_cm = table.Column<decimal>(type: "numeric(10,2)", precision: 10, scale: 2, nullable: true),
+                    carton_gross_weight_kg = table.Column<decimal>(type: "numeric(12,3)", precision: 12, scale: 3, nullable: true),
+                    material = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
+                    special_note = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
                     tn_ved_code = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
                     requires_chestny_znak = table.Column<bool>(type: "boolean", nullable: false),
                     requires_extra_packaging = table.Column<bool>(type: "boolean", nullable: false)
@@ -528,6 +539,11 @@ namespace ImportTrade.Wms.Api.Migrations
                 name: "IX_order_lines_order_id_erp_line_id",
                 table: "order_lines",
                 columns: new[] { "order_id", "erp_line_id" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_order_lines_order_id_factory_article",
+                table: "order_lines",
+                columns: new[] { "order_id", "factory_article" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_orders_erp_order_id",

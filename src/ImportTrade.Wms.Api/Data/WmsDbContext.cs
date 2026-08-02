@@ -39,7 +39,9 @@ public class WmsDbContext(DbContextOptions<WmsDbContext> options) : DbContext(op
             e.HasIndex(x => x.ErpOrderId).IsUnique();
             e.Property(x => x.ErpOrderId).HasMaxLength(100);
             e.Property(x => x.ClientName).HasMaxLength(300);
+            e.Property(x => x.OriginCity).HasMaxLength(200);
             e.Ignore(x => x.PlannedBoxCount);
+            e.Ignore(x => x.PlannedGrossWeightKg);
             e.HasMany(x => x.Lines).WithOne(x => x.Order).HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Deliveries).WithOne(x => x.Order).HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -47,12 +49,30 @@ public class WmsDbContext(DbContextOptions<WmsDbContext> options) : DbContext(op
         b.Entity<OrderLine>(e =>
         {
             e.ToTable("order_lines");
-            e.Property(x => x.ProductName).HasMaxLength(500);
-            e.Property(x => x.PhotoUrl).HasMaxLength(1000);
             e.Property(x => x.ErpLineId).HasMaxLength(100);
+            e.Property(x => x.FactoryArticle).HasMaxLength(100).IsRequired();
+            e.Property(x => x.ShippingMark).HasMaxLength(200);
+            e.Property(x => x.ProductName).HasMaxLength(500);
+            e.Property(x => x.ProductNameRu).HasMaxLength(500);
+            e.Property(x => x.PhotoUrl).HasMaxLength(1000);
+            e.Property(x => x.Material).HasMaxLength(200);
+            e.Property(x => x.SpecialNote).HasMaxLength(1000);
             e.Property(x => x.TnVedCode).HasMaxLength(20);
+
+            // Габариты и вес — как заявил клиент, до фактического обмера.
+            e.Property(x => x.CartonLengthCm).HasPrecision(10, 2);
+            e.Property(x => x.CartonWidthCm).HasPrecision(10, 2);
+            e.Property(x => x.CartonHeightCm).HasPrecision(10, 2);
+            e.Property(x => x.CartonGrossWeightKg).HasPrecision(12, 3);
+
+            // Производные величины из выгрузки (外箱体积, 总体积, 总毛重) не храним: см. OrderLine.
             e.Ignore(x => x.PlannedTotalUnits);
+            e.Ignore(x => x.CartonVolumeM3);
+            e.Ignore(x => x.PlannedTotalVolumeM3);
+            e.Ignore(x => x.PlannedGrossWeightKg);
+
             e.HasIndex(x => new { x.OrderId, x.ErpLineId });
+            e.HasIndex(x => new { x.OrderId, x.FactoryArticle });
         });
 
         b.Entity<Delivery>(e =>

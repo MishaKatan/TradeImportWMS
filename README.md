@@ -53,12 +53,17 @@ dotnet ef migrations add ИмяИзменения --project src/ImportTrade.Wms.
 | `inspector` | Досмотрщик |
 | `manager` | Руководитель склада |
 
-В `appsettings.Development.json` включён `SeedDemoData` — создаётся заявка ORD-1042 с двумя позициями и один ожидаемый акт.
+В `appsettings.Development.json` включён `SeedDemoData` — создаётся заявка
+`ALINA-2026-06-19-YIWU` с тремя позициями и один ожидаемый акт на 15 мест.
+
+Демо-данные повторяют формат реальной выгрузки клиента: наименования на китайском,
+заводской артикул как ключ позиции, заявленные габариты и вес коробки.
+Разбор формата — в [docs/erp-order-contract.md](docs/erp-order-contract.md).
 
 ## Сквозной сценарий для проверки в Swagger
 
 1. `POST /api/auth/login` под `keeper`, токен вставить в кнопку Authorize.
-2. `GET /api/deliveries` — список актов. Взять id акта ORD-1042/1.
+2. `GET /api/deliveries` — список актов. Взять id акта `ALINA-2026-06-19-YIWU/1`.
 3. `POST /api/deliveries/{id}/open` — взять акт в работу. Проверяются очерёдность и блокировка.
 4. `POST /api/deliveries/{id}/close-receiving` с фактическими местами и суммарным весом. Водителя можно отпускать. Если факт разошёлся с планом, акт о несоответствии создаётся сам.
 5. `GET /api/deliveries/{id}` — появились карточки коробок по фактическому количеству.

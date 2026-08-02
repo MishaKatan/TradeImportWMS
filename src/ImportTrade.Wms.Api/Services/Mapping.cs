@@ -6,7 +6,13 @@ namespace ImportTrade.Wms.Api.Services;
 public static class Mapping
 {
     public static OrderLineDto ToDto(OrderLine l) => new(
-        l.Id, l.ProductName, l.PhotoUrl, l.PlannedBoxCount, l.UnitsPerBox,
+        l.Id, l.FactoryArticle, l.ShippingMark,
+        l.ProductName, l.ProductNameRu, l.PhotoUrl,
+        l.CartonCount, l.UnitsPerCarton, l.PlannedTotalUnits,
+        l.CartonLengthCm, l.CartonWidthCm, l.CartonHeightCm,
+        l.CartonVolumeM3, l.PlannedTotalVolumeM3,
+        l.CartonGrossWeightKg, l.PlannedGrossWeightKg,
+        l.Material, l.SpecialNote,
         l.TnVedCode, l.RequiresChestnyZnak, l.RequiresExtraPackaging);
 
     public static BoxListItemDto ToListItem(Box b) => new(
