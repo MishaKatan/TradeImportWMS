@@ -24,11 +24,25 @@ public class AuthController(IAuthService auth) : ControllerBase
     [Authorize(Roles = Roles.Admin)]
     public Task<List<UserDto>> ListUsers(CancellationToken ct) => auth.ListUsersAsync(ct);
 
+    /// <summary>
+    /// Отключение учётной записи: вход становится невозможен, история сохраняется.
+    /// Уже выданный токен продолжает действовать до истечения срока жизни.
+    /// Последнего действующего администратора отключить нельзя.
+    /// </summary>
     [HttpPost("users/{id:guid}/deactivate")]
     [Authorize(Roles = Roles.Admin)]
     public async Task<IActionResult> Deactivate(Guid id, CancellationToken ct)
     {
         await auth.DeactivateUserAsync(id, ct);
+        return NoContent();
+    }
+
+    /// <summary>Возврат доступа отключённой учётной записи.</summary>
+    [HttpPost("users/{id:guid}/activate")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> Activate(Guid id, CancellationToken ct)
+    {
+        await auth.ActivateUserAsync(id, ct);
         return NoContent();
     }
 }

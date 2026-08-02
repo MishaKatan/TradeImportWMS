@@ -18,6 +18,7 @@ public interface IAuthService
     Task<UserDto> CreateUserAsync(CreateUserRequest req, CancellationToken ct = default);
     Task<List<UserDto>> ListUsersAsync(CancellationToken ct = default);
     Task DeactivateUserAsync(Guid id, CancellationToken ct = default);
+    Task ActivateUserAsync(Guid id, CancellationToken ct = default);
 }
 
 public class AuthService(WmsDbContext db, IOptions<JwtOptions> options) : IAuthService
@@ -83,10 +84,35 @@ public class AuthService(WmsDbContext db, IOptions<JwtOptions> options) : IAuthS
     public async Task<List<UserDto>> ListUsersAsync(CancellationToken ct = default) =>
         (await db.Users.OrderBy(u => u.Login).ToListAsync(ct)).Select(Map).ToList();
 
+    /// <summary>
+    /// Отключение учётной записи. Пользователь не удаляется: на его идентификатор
+    /// ссылаются журнал событий, акты и отгрузки, авторство терять нельзя.
+    /// </summary>
     public async Task DeactivateUserAsync(Guid id, CancellationToken ct = default)
     {
         var user = await db.Users.FindAsync([id], ct) ?? throw AppException.NotFound("Пользователь");
+
+        // Последнего действующего администратора отключать нельзя: учётными записями
+        // управляет только он, и вернуть доступ будет уже некому.
+        if (user is { Role: UserRole.Admin, IsActive: true })
+        {
+            var otherActiveAdmins = await db.Users
+                .CountAsync(u => u.Role == UserRole.Admin && u.IsActive && u.Id != user.Id, ct);
+
+            if (otherActiveAdmins == 0)
+                throw AppException.Conflict("last_admin",
+                    "Нельзя отключить последнего действующего администратора");
+        }
+
         user.IsActive = false;
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Возврат доступа ранее отключённой учётной записи.</summary>
+    public async Task ActivateUserAsync(Guid id, CancellationToken ct = default)
+    {
+        var user = await db.Users.FindAsync([id], ct) ?? throw AppException.NotFound("Пользователь");
+        user.IsActive = true;
         await db.SaveChangesAsync(ct);
     }
 
