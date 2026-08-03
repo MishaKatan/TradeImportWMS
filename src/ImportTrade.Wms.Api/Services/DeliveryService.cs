@@ -154,6 +154,8 @@ public class DeliveryService(
         d.ClosedByUserId = currentUser.Id;
         d.Status = DeliveryStatus.Received;
 
+        // Расхождение по количеству мест: груз принимаем, но ERP должна узнать сразу,
+        // без порога — в отличие от веса, где до 2% считается погрешностью весов.
         if (req.ActualBoxCount != d.PlannedBoxCount)
         {
             db.DiscrepancyReports.Add(new DiscrepancyReport
@@ -165,6 +167,17 @@ public class DeliveryService(
                 Description = req.Comment ?? "Расхождение по количеству мест выявлено при приёмке",
                 ReportedByUserId = currentUser.Id
             });
+
+            await erp.EnqueueAsync(OutboxMessageType.DiscrepancyReported, new
+            {
+                deliveryId = d.Id,
+                actNumber = d.ActNumber,
+                type = nameof(DiscrepancyType.BoxCountMismatch),
+                plannedBoxCount = d.PlannedBoxCount,
+                actualBoxCount = req.ActualBoxCount,
+                comment = req.Comment,
+                accepted = true
+            }, ct);
         }
 
         await ReportWeightDeviationIfNeededAsync(d, req.TotalWeightKg, ct);

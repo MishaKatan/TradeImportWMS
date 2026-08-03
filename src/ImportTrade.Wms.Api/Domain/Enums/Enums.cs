@@ -115,7 +115,8 @@ public enum BoxEventType
     Shipped = 13,
     Cancelled = 14,
     SentToPackaging = 15,   // Передана упаковщику
-    Packed = 16             // Упаковщик закончил
+    Packed = 16,            // Упаковщик закончил
+    ContentIdentified = 17  // Досмотрщик определил, какой товар внутри
 }
 
 public enum OutboxMessageType

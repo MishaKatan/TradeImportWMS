@@ -95,12 +95,10 @@ public record BoxDetailDto(
 public record BoxEventDto(long Id, string Type, string? PayloadJson, Guid UserId, DateTimeOffset OccurredAt);
 
 /// <summary>
-/// Наклейка этикетки. <paramref name="OrderLineId"/> привязывает коробку к позиции заявки:
-/// формат выгрузки гарантирует, что в коробке лежит ровно один артикул. Поле необязательное —
-/// если артикул на момент маркировки неизвестен, коробка остаётся непривязанной,
-/// и досмотрщику будет показан весь состав заявки.
+/// Наклейка этикетки. Товар в коробке здесь не указывается: кладовщик его не знает —
+/// коробки приходят закрытыми, содержимое определяет досмотрщик при вскрытии.
 /// </summary>
-public record AssignMarkingRequest([Required] string MarkingCode, Guid? OrderLineId);
+public record AssignMarkingRequest([Required] string MarkingCode);
 public record ReissueMarkingRequest([Required] string NewMarkingCode, [Required] string Reason);
 public record SetDimensionsRequest(
     [Range(0.1, 10000)] decimal LengthCm,
@@ -111,6 +109,12 @@ public record CreatePoolRequest([Required] List<Guid> BoxIds, [Required] string 
 
 // ---------- Досмотр ----------
 public record StartInspectionRequest([Required] string MarkingCode);
+
+/// <summary>
+/// Определение товара в коробке. Досмотрщик вскрыл коробку и указывает, какая позиция заявки
+/// внутри. До этого в досмотре перечислены все позиции заявки как кандидаты.
+/// </summary>
+public record IdentifyBoxContentRequest([Required] Guid OrderLineId);
 
 public record InspectionDto(
     Guid Id, Guid BoxId, string? MarkingCode, string Status,

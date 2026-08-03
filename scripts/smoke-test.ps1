@@ -164,7 +164,7 @@ Api POST "/api/deliveries/$deliveryId/open" -Token $admin -Expect 409 -ExpectCod
 Ok '409 delivery_locked'
 
 # ---------------------------------------------------------------- 4. Закрыть приёмку
-Step 'Закрыть акт: 16 мест при плане 15, вес 480 кг'
+Step 'Закрыть акт: 16 мест при плане 15, вес 268 кг'
 # Плановый вес акта: 355 кг по заявке на 20 мест, акт на 15 -> 266.25 кг.
 # Берём вес в пределах допуска 2%, чтобы основной сценарий не порождал акт по весу:
 # отдельная проверка расхождения по весу идёт ниже.
@@ -222,8 +222,23 @@ Step "Начать досмотр по коду $MarkingCode"
 $ins = Api POST '/api/inspections/start' -Token $inspector `
     -Body @{ markingCode = $MarkingCode } -What 'POST inspections/start'
 $insId = $ins.id
+Assert (@($ins.items).Count -eq @($detail.plannedLines).Count) `
+    "коробка не опознана: показаны все позиции заявки как кандидаты ($(@($ins.items).Count))"
+
+# ---------------------------------------------------------------- 9b. Определение товара
+# Кладовщик содержимое не знает — коробки приезжают закрытыми.
+# Берём позицию с Честным знаком, чтобы пройти этот шаг ниже.
+Step 'Досмотрщик вскрыл коробку и указывает, какой товар внутри'
+$czLine = @($detail.plannedLines) | Where-Object { $_.requiresChestnyZnak } | Select-Object -First 1
+Assert ($null -ne $czLine) "в заявке есть позиция с Честным знаком: $($czLine.factoryArticle)"
+
+$ins = Api POST "/api/inspections/$insId/identify" -Token $inspector `
+    -Body @{ orderLineId = $czLine.id } -What 'POST identify'
 $items = @($ins.items)
-Assert ($items.Count -gt 0) "открыт план по коробке: позиций $($items.Count)"
+Assert ($items.Count -eq 1) "после определения осталась одна позиция: $($items[0].productName)"
+Assert ($items[0].orderLineId -eq $czLine.id) "позиция соответствует артикулу $($czLine.factoryArticle)"
+Assert ($items[0].plannedQuantity -eq $czLine.unitsPerCarton) `
+    "план по штукам взят из заявки: $($czLine.unitsPerCarton)"
 
 Step 'НЕГАТИВ: досмотр нельзя завершить с неподтверждёнными позициями'
 Api POST "/api/inspections/$insId/complete" -Token $inspector -Expect 409 -ExpectCode 'items_not_approved' `
@@ -268,6 +283,42 @@ if ($ins.extraPackagingRequired) {
 Step 'Завершить досмотр'
 $ins = Api POST "/api/inspections/$insId/complete" -Token $inspector -What 'POST complete'
 Assert ($ins.status -eq 'Completed') "досмотр завершён без расхождений (статус $($ins.status))"
+
+$box = Api GET "/api/boxes/$boxId" -Token $inspector
+Assert ($box.status -eq 'Placed') 'коробке без доп. упаковки сразу присвоен статус Placed'
+Assert (-not [string]::IsNullOrEmpty($box.storageLocation)) `
+    "место на складе запрошено у ERP автоматически: $($box.storageLocation)"
+
+# ------------------------------------------------------- 13b. Ветка с доп. упаковкой
+Step 'Вторая коробка: позиция с доп. упаковкой уходит упаковщику'
+$packLine = @($detail.plannedLines) | Where-Object { $_.requiresExtraPackaging } | Select-Object -First 1
+Assert ($null -ne $packLine) "в заявке есть позиция с доп. упаковкой: $($packLine.factoryArticle)"
+
+Api POST "/api/boxes/$otherBoxId/marking" -Token $keeper -Expect 204 `
+    -Body @{ markingCode = 'BOX-0002' } -What 'POST marking второй коробки' | Out-Null
+
+$ins2 = Api POST '/api/inspections/start' -Token $inspector `
+    -Body @{ markingCode = 'BOX-0002' } -What 'POST inspections/start (2)'
+$ins2 = Api POST "/api/inspections/$($ins2.id)/identify" -Token $inspector `
+    -Body @{ orderLineId = $packLine.id } -What 'POST identify (2)'
+Assert ($ins2.extraPackagingRequired) 'по этой позиции ERP требует доп. упаковку'
+
+$item2 = @($ins2.items)[0]
+Api POST "/api/inspections/$($ins2.id)/items/$($item2.id)/approve" -Token $inspector `
+    -Body @{ actualQuantity = $item2.plannedQuantity } -What 'approve (2)' | Out-Null
+Api POST "/api/inspections/$($ins2.id)/acknowledge-packaging" -Token $inspector -What 'acknowledge (2)' | Out-Null
+Api POST "/api/inspections/$($ins2.id)/complete" -Token $inspector -What 'complete (2)' | Out-Null
+
+$box2 = Api GET "/api/boxes/$otherBoxId" -Token $inspector
+Assert ($box2.status -eq 'AwaitingPackaging') 'коробка передана упаковщику'
+Assert ([string]::IsNullOrEmpty($box2.storageLocation)) 'место пока не запрашивалось — ждём упаковку'
+
+Api POST "/api/boxes/$otherBoxId/packaging-complete" -Token $inspector -Expect 204 `
+    -What 'POST packaging-complete' | Out-Null
+$box2 = Api GET "/api/boxes/$otherBoxId" -Token $inspector
+Assert ($box2.status -eq 'Placed') 'после упаковки коробка размещена'
+Assert (-not [string]::IsNullOrEmpty($box2.storageLocation)) `
+    "место запрошено после упаковки: $($box2.storageLocation)"
 
 # ---------------------------------------------------------------- 14-15. Отгрузка
 Step 'Логин под keeper и создание отгрузки'
@@ -354,17 +405,27 @@ if (-not $PgContainer) {
         $missing = @($expected | Where-Object { $types -notcontains $_ })
         Assert ($missing.Count -eq 0) `
             'в outbox есть DeliveryReceived, BoxMeasured, InspectionCompleted, DiscrepancyReported, ShipmentDeparted'
-        # Фоновый обработчик просыпается раз в 5 секунд — даём ему время доставить всё.
-        $deadline = (Get-Date).AddSeconds(20)
+        # Фоновый обработчик просыпается раз в 5 секунд — ждём, пока он разберёт очередь.
+        $deadline = (Get-Date).AddSeconds(25)
         do {
-            $pending = & docker exec $PgContainer psql -U postgres -d wms -t -A `
-                -c 'select count(*) from outbox_messages where processed_at is null;' 2>$null
-            $pending = [int](($pending | Where-Object { $_.Trim() }) -join '')
-            if ($pending -eq 0) { break }
+            $picked = & docker exec $PgContainer psql -U postgres -d wms -t -A `
+                -c 'select count(*) from outbox_messages where last_error is not null;' 2>$null
+            $picked = [int](($picked | Where-Object { $_.Trim() }) -join '')
+            if ($picked -ge $rows.Count) { break }
             Start-Sleep -Seconds 2
         } while ((Get-Date) -lt $deadline)
 
-        Assert ($pending -eq 0) 'все сообщения отправлены в ERP фоновым обработчиком (строки "Outbox -> ERP" в логе приложения)'
+        Assert ($picked -ge $rows.Count) `
+            "обработчик разобрал очередь: $picked сообщений (строки ""Outbox -> ERP"" в логе приложения)"
+
+        # Отправка в ERP выключена: контракт не согласован. Сообщения обязаны остаться
+        # в очереди — доставленными они становятся только после ответа 200 от ERP.
+        $delivered = & docker exec $PgContainer psql -U postgres -d wms -t -A `
+            -c 'select count(*) from outbox_messages where processed_at is not null;' 2>$null
+        $delivered = [int](($delivered | Where-Object { $_.Trim() }) -join '')
+
+        Assert ($delivered -eq 0) `
+            'ни одно сообщение не помечено доставленным: ERP приём не подтверждает, очередь сохранена'
     }
 }
 

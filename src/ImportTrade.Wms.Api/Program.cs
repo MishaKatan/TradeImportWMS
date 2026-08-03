@@ -17,6 +17,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection("Jwt"));
 builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection("Storage"));
 builder.Services.Configure<WarehouseOptions>(builder.Configuration.GetSection("Warehouse"));
+builder.Services.Configure<ErpOptions>(builder.Configuration.GetSection("Erp"));
 
 builder.Services.AddDbContext<WmsDbContext>(opt =>
     opt.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")));

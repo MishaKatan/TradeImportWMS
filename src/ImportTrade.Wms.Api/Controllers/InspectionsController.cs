@@ -19,6 +19,15 @@ public class InspectionsController(IInspectionService inspections) : ControllerB
     [HttpGet("{id:guid}")]
     public Task<InspectionDto> Get(Guid id, CancellationToken ct) => inspections.GetAsync(id, ct);
 
+    /// <summary>
+    /// Определение товара в коробке. Кладовщик содержимое не знает — коробки приходят закрытыми,
+    /// поэтому при старте перечислены все позиции заявки, а досмотрщик после вскрытия
+    /// указывает нужную. Вызывается до подтверждения позиций.
+    /// </summary>
+    [HttpPost("{id:guid}/identify")]
+    public Task<InspectionDto> Identify(Guid id, IdentifyBoxContentRequest req, CancellationToken ct) =>
+        inspections.IdentifyContentAsync(id, req, ct);
+
     /// <summary>Подтверждение позиции: ввод фактического количества штук.</summary>
     [HttpPost("{id:guid}/items/{itemId:guid}/approve")]
     public Task<InspectionDto> ApproveItem(Guid id, Guid itemId, ApproveItemRequest req, CancellationToken ct) =>

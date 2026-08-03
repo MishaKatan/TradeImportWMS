@@ -113,7 +113,9 @@ Authorization: Bearer <accessToken>
 | `code_taken` | 409 | код маркировки занят |
 | `not_marked` | 409 | у коробки нет кода маркировки |
 | `line_from_other_order` | 409 | позиция относится к другой заявке |
-| `line_boxes_exceeded` | 409 | по позиции уже промаркировано `cartonCount` коробок |
+| `line_boxes_exceeded` | 409 | по позиции уже определено `cartonCount` коробок |
+| `box_not_identified` | 409 | не указано, какой товар в коробке |
+| `items_already_approved` | 409 | товар нужно указать до подтверждения позиций |
 | `already_pooled` | 409 | коробка уже входит в пул |
 | `mixed_deliveries` | 409 | в пул попали коробки из разных поставок |
 | `box_in_pool` | 409 | нужно сканировать код пула, а не вложенной коробки |
@@ -485,19 +487,18 @@ Authorization: Bearer <accessToken>
 
 Роли: `Storekeeper`, `Admin`.
 
-```jsonc
-{
-  "markingCode": "BOX-0001",   // обязательно, 4…200 символов
-  "orderLineId": "..."         // необязательно: привязка коробки к позиции заявки
-}
+```json
+{ "markingCode": "BOX-0001" }
 ```
 
-**204**. `orderLineId` определяет, какой артикул лежит в коробке. Формат выгрузки
-гарантирует, что артикул один. Если привязку не передать, досмотрщику покажется весь
-состав заявки.
+**204**. Код 4…200 символов.
+
+**Товар в коробке здесь не указывается.** Кладовщик его не знает: коробки приезжают
+закрытыми, содержимое определяет досмотрщик при вскрытии — см.
+[`POST /api/inspections/{id}/identify`](#post-apiinspectionsidentify--определить-товар-в-коробке).
 
 Ошибки: `409 already_marked` (для замены — перевыпуск), `409 code_taken`,
-`409 line_from_other_order`, `409 line_boxes_exceeded`, `400 validation_failed`.
+`400 validation_failed`.
 
 ### `POST /api/boxes/{id}/marking/reissue` — перевыпуск QR
 
@@ -607,6 +608,33 @@ Authorization: Bearer <accessToken>
 Коробка переходит в `UnderInspection`, поставка — в `Inspecting`.
 Ошибки: `409 already_shipped`, `409 no_plan`, `404 not_found`.
 
+**В `items` перечислены все позиции заявки как кандидаты** — что именно в коробке, пока
+неизвестно. Следующий шаг обязателен.
+
+### `POST /api/inspections/{id}/identify` — определить товар в коробке
+
+```json
+{ "orderLineId": "..." }
+```
+
+**200** — `InspectionDto`, в котором осталась **одна** позиция: та, что досмотрщик указал.
+`plannedQuantity` берётся из `unitsPerCarton` этой позиции, `extraPackagingRequired`
+пересчитывается по ней же.
+
+Коробка привязывается к позиции заявки, в журнал пишется событие `ContentIdentified`.
+
+Вызывать **до** подтверждения позиций: иначе введённые количества относились бы к строкам,
+которых в коробке нет.
+
+Ошибки:
+
+| Код | Когда |
+|---|---|
+| `409 items_already_approved` | позиции уже подтверждены |
+| `409 line_from_other_order` | позиция относится к другой заявке |
+| `409 line_boxes_exceeded` | по позиции уже определено `cartonCount` коробок |
+| `404 not_found` | позиция не найдена |
+
 ### `POST /api/inspections/{id}/items/{itemId}/approve` — подтвердить позицию
 
 ```json
@@ -635,12 +663,26 @@ Authorization: Bearer <accessToken>
 
 **200** — `InspectionDto` со статусом `Completed` или `CompletedWithDiscrepancy`.
 
-Проверяет: все позиции подтверждены, Честный знак нанесён где требуется, доп. упаковка
-подтверждена. По каждой разошедшейся позиции создаётся акт о несоответствии.
-В outbox уходит `InspectionCompleted`.
+Проверяет: товар в коробке определён, все позиции подтверждены, Честный знак нанесён где
+требуется, доп. упаковка подтверждена. По каждой разошедшейся позиции создаётся акт о
+несоответствии. В outbox уходит `InspectionCompleted` с плановыми и фактическими количествами.
 
-Ошибки: `409 items_not_approved`, `409 cz_not_applied`, `409 packaging_not_acknowledged`,
-`409 inspection_closed`, `403 forbidden` (досмотр ведёт другой сотрудник).
+**Что происходит с коробкой:**
+
+| Условие | Статус | Место на складе |
+|---|---|---|
+| нужна доп. упаковка | `AwaitingPackaging` | запросится после упаковки |
+| расхождение по количеству | `Discrepancy` | запрашивается сразу |
+| обычный случай | `Placed` | запрашивается сразу |
+
+Место запрашивается автоматически, чтобы кладовщик отсканировал QR и сразу увидел, куда
+нести коробку.
+
+**Поставка переходит в `Inspected` автоматически**, когда досмотрена последняя коробка.
+
+Ошибки: `409 box_not_identified` (не указан товар), `409 items_not_approved`,
+`409 cz_not_applied`, `409 packaging_not_acknowledged`, `409 inspection_closed`,
+`403 forbidden` (досмотр ведёт другой сотрудник).
 
 ---
 
@@ -770,17 +812,17 @@ curl -X POST http://localhost:5000/api/photos -H "Authorization: Bearer $T" \
 **`DeliveryStatus`** — `AwaitingArrival`, `Receiving`, `Received`, `Measuring`, `Measured`,
 `Inspecting`, `Inspected`, `Shipped`
 
-> Реальный путь акта:
-> `AwaitingArrival → Receiving → Received → Measuring → Measured → Inspecting → Shipped`.
-> `Inspected` объявлен, но **никогда не выставляется** — по какому событию поставка считается
-> досмотренной, не определено.
+>  Все значения используются. Путь акта:
+> `AwaitingArrival → Receiving → Received → Measuring → Measured → Inspecting → Inspected → Shipped`.
+> `Measured` выставляется после обмера последней коробки, `Inspected` — после досмотра последней.
 
 **`BoxStatus`** — `Planned`, `Received`, `Measured`, `AwaitingInspection`, `UnderInspection`,
 `Inspected`, `Discrepancy`, `Pooled`, `Placed`, `Loaded`, `Shipped`, `Cancelled`,
 `AwaitingPackaging`, `Packed`
 
-> `AwaitingInspection` не используется. Путь коробки:
-> `Received → Measured → UnderInspection → Inspected | Discrepancy | AwaitingPackaging → Packed → Placed → Loaded → Shipped`.
+> `AwaitingInspection` и `Inspected` не используются: после досмотра коробка сразу получает
+> место и становится `Placed`, либо уходит в `AwaitingPackaging` / `Discrepancy`. Путь:
+> `Received → Measured → UnderInspection → Placed | Discrepancy | AwaitingPackaging → Packed → Placed → Loaded → Shipped`.
 
 **`BoxKind`** — `Single`, `Pool`
 
@@ -789,9 +831,9 @@ curl -X POST http://localhost:5000/api/photos -H "Authorization: Bearer $T" \
 **`DiscrepancyType`** — `BoxCountMismatch`, `QuantityMismatch`, `Damage`, `UnknownGoods`,
 `WeightMismatch`, `Other`
 
-> `BoxCountMismatch` и `WeightMismatch` создаются автоматически при закрытии приёмки,
-> `QuantityMismatch` — при завершении досмотра. `Damage`, `UnknownGoods` и `Other`
-> заводятся только вручную.
+> `BoxCountMismatch` и `WeightMismatch` создаются автоматически при закрытии приёмки и
+> уходят в ERP, `QuantityMismatch` — при завершении досмотра (данные о количествах уходят
+> в ERP внутри `InspectionCompleted`). `Damage`, `UnknownGoods` и `Other` заводятся вручную.
 
 **`DiscrepancyStatus`** — `Open`, `Resolved`, `Rejected`
 
@@ -802,7 +844,7 @@ curl -X POST http://localhost:5000/api/photos -H "Authorization: Bearer $T" \
 **`BoxEventType`** — `Created`, `MarkingAssigned`, `MarkingReissued`, `Measured`,
 `InspectionStarted`, `InspectionCompleted`, `DiscrepancyReported`, `ChestnyZnakApplied`,
 `AddedToPool`, `RemovedFromPool`, `Placed`, `Loaded`, `Shipped`, `Cancelled`,
-`SentToPackaging`, `Packed`
+`SentToPackaging`, `Packed`, `ContentIdentified`
 
 **`OutboxMessageType`** — `DeliveryReceived`, `BoxMeasured`, `InspectionCompleted`,
 `DiscrepancyReported`, `ShipmentDeparted`, `StorageLocationRequested`
@@ -833,12 +875,11 @@ GET  /api/deliveries/{id}                    → boxes[] появились
 ### Маркировка
 
 ```
-GET  /api/deliveries/{id}          → boxes[] без markingCode + plannedLines[] для выбора артикула
-POST /api/boxes/{boxId}/marking    { markingCode, orderLineId }
+GET  /api/deliveries/{id}          → boxes[] без markingCode
+POST /api/boxes/{boxId}/marking    { markingCode }
 ```
 
-Сколько коробок уже привязано к позиции, считается на клиенте: `boxes[].orderLineId`.
-Сервер не даст превысить `cartonCount`.
+Выбирать артикул на этом экране не нужно: кладовщик не знает, что в коробке.
 
 ### Обмер по сканеру
 
@@ -851,6 +892,9 @@ POST /api/boxes/{id}/dimensions    { lengthCm, widthCm, heightCm }
 
 ```
 POST /api/inspections/start                              { markingCode }
+      → items[] = все позиции заявки как кандидаты
+POST /api/inspections/{id}/identify                      { orderLineId }
+      → items[] = одна позиция, план по штукам подставлен
 POST /api/inspections/{id}/items/{itemId}/approve        { actualQuantity, comment }
 POST /api/inspections/{id}/items/{itemId}/chestny-znak   { applied: true }
 POST /api/photos                                          kind=Product, inspectionItemId
@@ -858,21 +902,34 @@ POST /api/inspections/{id}/acknowledge-packaging
 POST /api/inspections/{id}/complete
 ```
 
-Порядок важен: `complete` откажет, если не всё подтверждено.
-`extraPackagingRequired` в ответе `start` — сигнал показать сообщение про доп. упаковку.
+Порядок важен:
+
+- `identify` вызывается **до** любого `approve`, иначе `409 items_already_approved`;
+- `complete` откажет без определения товара (`409 box_not_identified`) и если не всё
+  подтверждено;
+- `extraPackagingRequired` после `identify` относится к конкретному товару — это сигнал
+  показать сообщение про доп. упаковку.
+
+Экран выбора товара: список из `plannedLines` акта или из `items` до определения. Полезно
+показывать `photoUrl`, `productNameRu` и `factoryArticle` — досмотрщик сверяет с тем, что
+физически видит в коробке.
 
 ### Доп. упаковка
 
-Если `extraPackagingRequired` было `true`, после `complete` коробка сама переходит в
-`AwaitingPackaging` — отдельно передавать её не нужно. Когда упаковщик закончил:
+Если после `identify` пришло `extraPackagingRequired: true`, то после `complete` коробка
+сама переходит в `AwaitingPackaging` — отдельно передавать её не нужно. Когда упаковщик
+закончил:
 
 ```
 POST /api/boxes/{id}/packaging-complete
 ```
 
 Место на складе запросится автоматически, коробка станет `Placed` с заполненным
-`storageLocation`. Для коробок без доп. упаковки место запрашивается вручную через
-`POST /api/boxes/{id}/request-location`.
+`storageLocation`.
+
+Коробкам без доп. упаковки место запрашивается **автоматически при завершении досмотра** —
+кладовщик сканирует QR и сразу видит, куда нести. Ручной
+`POST /api/boxes/{id}/request-location` остаётся для перезапроса.
 
 ### Отгрузка
 

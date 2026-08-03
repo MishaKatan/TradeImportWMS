@@ -1,14 +1,34 @@
 using ImportTrade.Wms.Api.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace ImportTrade.Wms.Api.Integration;
 
+public class ErpOptions
+{
+    /// <summary>
+    /// Реальная отправка в ERP. Пока контракт не согласован — выключено.
+    /// При выключенной отправке сообщения НЕ помечаются доставленными: они ждут в очереди,
+    /// пока принимающая сторона не подтвердит приём кодом 200.
+    /// </summary>
+    public bool DeliveryEnabled { get; set; }
+
+    /// <summary>Пауза перед повторным заходом, пока интеграция не настроена. Чтобы не забивать лог.</summary>
+    public int RetryWhenDisabledMinutes { get; set; } = 60;
+}
+
 /// <summary>
 /// Фоновая отправка сообщений в ERP с повторами и экспоненциальной задержкой.
-/// Пока только пишет в лог: реальный HTTP-вызов появится после согласования контракта.
+/// Реальный HTTP-вызов появится после согласования контракта: сейчас сообщения только
+/// пишутся в лог и остаются в очереди неотправленными.
 /// </summary>
-public class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<OutboxProcessor> logger) : BackgroundService
+public class OutboxProcessor(
+    IServiceScopeFactory scopeFactory,
+    IOptions<ErpOptions> options,
+    ILogger<OutboxProcessor> logger) : BackgroundService
 {
+    private readonly ErpOptions _erp = options.Value;
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -28,6 +48,17 @@ public class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<OutboxPr
                     try
                     {
                         logger.LogInformation("Outbox -> ERP [{Type}] {Payload}", msg.Type, msg.PayloadJson);
+
+                        if (!_erp.DeliveryEnabled)
+                        {
+                            // Доставки не было. Сообщение остаётся в очереди и уйдёт, когда
+                            // появится настроенный приёмник и ответит кодом 200.
+                            msg.LastError = "Интеграция с ERP не настроена: сообщение ожидает отправки";
+                            msg.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(_erp.RetryWhenDisabledMinutes);
+                            continue;
+                        }
+
+                        // TODO: реальный HTTP-вызов. Доставленным считается только ответ 2xx.
                         msg.ProcessedAt = DateTimeOffset.UtcNow;
                         msg.LastError = null;
                     }
