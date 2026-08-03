@@ -20,6 +20,8 @@ public interface IBoxService
     Task<Guid> CreatePoolAsync(CreatePoolRequest req, CancellationToken ct = default);
     Task DissolvePoolAsync(Guid poolId, CancellationToken ct = default);
     Task RequestStorageLocationAsync(Guid boxId, CancellationToken ct = default);
+    Task SendToPackagingAsync(Guid boxId, CancellationToken ct = default);
+    Task CompletePackagingAsync(Guid boxId, CancellationToken ct = default);
 }
 
 public class BoxService(
@@ -147,6 +149,8 @@ public class BoxService(
         box.HeightCm = req.HeightCm;
         if (box.Status is BoxStatus.Received) box.Status = BoxStatus.Measured;
 
+        await AdvanceDeliveryMeasuringStatusAsync(box, ct);
+
         AddEvent(box.Id, BoxEventType.Measured, new { req.LengthCm, req.WidthCm, req.HeightCm, volumeM3 = box.VolumeM3 });
 
         await erp.EnqueueAsync(OutboxMessageType.BoxMeasured, new
@@ -230,14 +234,78 @@ public class BoxService(
     public async Task RequestStorageLocationAsync(Guid boxId, CancellationToken ct = default)
     {
         var box = await boxes.GetAsync(boxId, ct) ?? throw AppException.NotFound("Коробка");
+        await AssignStorageLocationAsync(box, ct);
+        await db.SaveChangesAsync(ct);
+    }
 
+    /// <summary>
+    /// Передача коробки упаковщику. Фиксируется отдельно, потому что доп. упаковка —
+    /// самостоятельный этап между досмотром и размещением на складе.
+    /// </summary>
+    public async Task SendToPackagingAsync(Guid boxId, CancellationToken ct = default)
+    {
+        var box = await boxes.GetAsync(boxId, ct) ?? throw AppException.NotFound("Коробка");
+
+        if (box.Status is BoxStatus.Loaded or BoxStatus.Shipped)
+            throw AppException.Conflict("already_shipped", "Коробка уже отгружена");
+
+        if (box.Status == BoxStatus.AwaitingPackaging)
+            throw AppException.Conflict("already_in_packaging", "Коробка уже передана упаковщику");
+
+        box.Status = BoxStatus.AwaitingPackaging;
+        AddEvent(box.Id, BoxEventType.SentToPackaging, new { });
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Упаковщик закончил. Место на складе запрашивается здесь же: по процессу оно
+    /// запрашивается после доп. упаковки.
+    /// </summary>
+    public async Task CompletePackagingAsync(Guid boxId, CancellationToken ct = default)
+    {
+        var box = await boxes.GetAsync(boxId, ct) ?? throw AppException.NotFound("Коробка");
+
+        if (box.Status != BoxStatus.AwaitingPackaging)
+            throw AppException.Conflict("not_in_packaging", "Коробка не передавалась упаковщику");
+
+        box.Status = BoxStatus.Packed;
+        AddEvent(box.Id, BoxEventType.Packed, new { });
+
+        await AssignStorageLocationAsync(box, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task AssignStorageLocationAsync(Box box, CancellationToken ct)
+    {
         var location = await erp.RequestStorageLocationAsync(box.Id, ct);
         box.StorageLocation = location;
         box.PlacedAt = DateTimeOffset.UtcNow;
         box.Status = BoxStatus.Placed;
 
         AddEvent(box.Id, BoxEventType.Placed, new { location });
-        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Поставка считается обмеренной автоматически, когда обмерена последняя коробка.
+    /// Пулы и отменённые коробки в расчёт не идут: у пула свои габариты, а отменённые
+    /// места мерить нечего.
+    /// </summary>
+    private async Task AdvanceDeliveryMeasuringStatusAsync(Box box, CancellationToken ct)
+    {
+        var delivery = await db.Deliveries.FirstOrDefaultAsync(d => d.Id == box.DeliveryId, ct);
+        if (delivery is null) return;
+
+        if (delivery.Status is not (DeliveryStatus.Received or DeliveryStatus.Measuring)) return;
+
+        var pending = await db.Boxes.CountAsync(b =>
+            b.DeliveryId == box.DeliveryId &&
+            b.Id != box.Id &&
+            b.Status != BoxStatus.Cancelled &&
+            b.Kind == BoxKind.Single &&
+            (b.LengthCm == null || b.WidthCm == null || b.HeightCm == null), ct);
+
+        delivery.Status = pending == 0 ? DeliveryStatus.Measured : DeliveryStatus.Measuring;
     }
 
     private void AddEvent(Guid boxId, BoxEventType type, object payload) =>

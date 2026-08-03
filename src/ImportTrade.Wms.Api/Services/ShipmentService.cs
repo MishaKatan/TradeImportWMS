@@ -26,20 +26,49 @@ public class ShipmentService(
     ICurrentUser currentUser,
     IErpGateway erp) : IShipmentService
 {
+    /// <summary>
+    /// Создание отгрузки. Нумерация сквозная внутри месяца: SHP-ГГГГММ-NNNN.
+    /// Номер вычисляется по максимальному существующему в этом месяце, а не по общему
+    /// количеству отгрузок — иначе внутри месяца нумерация не начиналась бы с 0001.
+    /// От гонки двух одновременных запросов защищает уникальный индекс: при конфликте
+    /// пробуем следующий номер.
+    /// </summary>
     public async Task<ShipmentDto> CreateAsync(CreateShipmentRequest req, CancellationToken ct = default)
     {
-        var seq = await db.Shipments.CountAsync(ct) + 1;
-        var shipment = new Shipment
-        {
-            ShipmentNumber = $"SHP-{DateTimeOffset.UtcNow:yyyyMM}-{seq:D4}",
-            VehicleNumber = req.VehicleNumber,
-            DriverName = req.DriverName,
-            CreatedByUserId = currentUser.Id
-        };
-        db.Shipments.Add(shipment);
-        await db.SaveChangesAsync(ct);
+        var prefix = $"SHP-{DateTimeOffset.UtcNow:yyyyMM}-";
 
-        return Mapping.ToDto((await shipments.GetFullAsync(shipment.Id, ct))!);
+        for (var attempt = 0; ; attempt++)
+        {
+            var lastNumber = await db.Shipments
+                .Where(s => s.ShipmentNumber.StartsWith(prefix))
+                .OrderByDescending(s => s.ShipmentNumber)
+                .Select(s => s.ShipmentNumber)
+                .FirstOrDefaultAsync(ct);
+
+            var seq = lastNumber is null || !int.TryParse(lastNumber[prefix.Length..], out var parsed)
+                ? 1
+                : parsed + 1;
+
+            var shipment = new Shipment
+            {
+                ShipmentNumber = $"{prefix}{seq:D4}",
+                VehicleNumber = req.VehicleNumber,
+                DriverName = req.DriverName,
+                CreatedByUserId = currentUser.Id
+            };
+            db.Shipments.Add(shipment);
+
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return Mapping.ToDto((await shipments.GetFullAsync(shipment.Id, ct))!);
+            }
+            catch (DbUpdateException) when (attempt < 4)
+            {
+                // Номер занял параллельный запрос — освобождаем запись и берём следующий.
+                db.Entry(shipment).State = EntityState.Detached;
+            }
+        }
     }
 
     public async Task<ShipmentDto> GetAsync(Guid id, CancellationToken ct = default)

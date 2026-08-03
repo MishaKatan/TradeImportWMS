@@ -19,6 +19,7 @@ public interface IAuthService
     Task<List<UserDto>> ListUsersAsync(CancellationToken ct = default);
     Task DeactivateUserAsync(Guid id, CancellationToken ct = default);
     Task ActivateUserAsync(Guid id, CancellationToken ct = default);
+    Task ResetPasswordAsync(Guid id, ResetPasswordRequest req, CancellationToken ct = default);
 }
 
 public class AuthService(WmsDbContext db, IOptions<JwtOptions> options) : IAuthService
@@ -113,6 +114,22 @@ public class AuthService(WmsDbContext db, IOptions<JwtOptions> options) : IAuthS
     {
         var user = await db.Users.FindAsync([id], ct) ?? throw AppException.NotFound("Пользователь");
         user.IsActive = true;
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Сброс пароля администратором. Смены пароля самим пользователем пока нет:
+    /// заказчик выбрал минимальный вариант.
+    /// Уже выданные токены продолжают действовать до истечения срока жизни.
+    /// </summary>
+    public async Task ResetPasswordAsync(Guid id, ResetPasswordRequest req, CancellationToken ct = default)
+    {
+        var user = await db.Users.FindAsync([id], ct) ?? throw AppException.NotFound("Пользователь");
+
+        if (req.NewPassword.Length < 8)
+            throw AppException.Validation("Пароль должен содержать не менее 8 символов");
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.NewPassword);
         await db.SaveChangesAsync(ct);
     }
 

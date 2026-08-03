@@ -181,7 +181,28 @@ public class InspectionService(
         ins.CompletedAt = DateTimeOffset.UtcNow;
 
         var box = await db.Boxes.FirstAsync(b => b.Id == ins.BoxId, ct);
-        box.Status = hasDiscrepancy ? BoxStatus.Discrepancy : BoxStatus.Inspected;
+
+        // Если по позиции нужна доп. упаковка, коробка уходит упаковщику — передача фиксируется.
+        // Место на складе запрашивается уже после упаковки, в CompletePackagingAsync.
+        if (hasDiscrepancy)
+        {
+            box.Status = BoxStatus.Discrepancy;
+        }
+        else if (ins.ExtraPackagingRequired)
+        {
+            box.Status = BoxStatus.AwaitingPackaging;
+            db.BoxEvents.Add(new BoxEvent
+            {
+                BoxId = box.Id,
+                Type = BoxEventType.SentToPackaging,
+                UserId = currentUser.Id,
+                PayloadJson = JsonSerializer.Serialize(new { inspectionId = ins.Id })
+            });
+        }
+        else
+        {
+            box.Status = BoxStatus.Inspected;
+        }
 
         // Автоматический акт по каждой разошедшейся позиции.
         foreach (var item in ins.Items.Where(i => i.HasDiscrepancy))

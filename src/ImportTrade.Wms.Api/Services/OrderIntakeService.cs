@@ -25,19 +25,15 @@ public class OrderIntakeService(WmsDbContext db, IOrderRepository orders) : IOrd
             throw AppException.Validation("Заявка не содержит ни одной строки");
 
         // Журнал входящих сообщений — след для разбора спорных ситуаций с ERP.
-        var alreadySeen = await db.InboxMessages
-            .AnyAsync(m => m.Source == "erp" && m.ExternalId == req.ErpOrderId, ct);
-
-        if (!alreadySeen)
+        // Пишем КАЖДУЮ доставку, а не только первую: повторная выгрузка перезаписывает
+        // заявку, и без записи разобраться, что именно нам присылали, будет нечем.
+        db.InboxMessages.Add(new InboxMessage
         {
-            db.InboxMessages.Add(new InboxMessage
-            {
-                ExternalId = req.ErpOrderId,
-                Type = "order.upserted",
-                PayloadJson = JsonSerializer.Serialize(req),
-                ProcessedAt = DateTimeOffset.UtcNow
-            });
-        }
+            ExternalId = req.ErpOrderId,
+            Type = "order.upserted",
+            PayloadJson = JsonSerializer.Serialize(req),
+            ProcessedAt = DateTimeOffset.UtcNow
+        });
 
         var order = await orders.GetByErpIdAsync(req.ErpOrderId, ct);
 
@@ -72,8 +68,8 @@ public class OrderIntakeService(WmsDbContext db, IOrderRepository orders) : IOrd
             existing.ProductName = line.ProductName;
             existing.ProductNameRu = line.ProductNameRu;
             existing.PhotoUrl = line.PhotoUrl;
-            existing.CartonCount = line.CartonCount;
-            existing.UnitsPerCarton = line.UnitsPerCarton;
+            existing.CartonCount = line.CartonCount!.Value;
+            existing.UnitsPerCarton = line.UnitsPerCarton!.Value;
             existing.CartonLengthCm = line.CartonLengthCm;
             existing.CartonWidthCm = line.CartonWidthCm;
             existing.CartonHeightCm = line.CartonHeightCm;
@@ -81,8 +77,8 @@ public class OrderIntakeService(WmsDbContext db, IOrderRepository orders) : IOrd
             existing.Material = line.Material;
             existing.SpecialNote = line.SpecialNote;
             existing.TnVedCode = line.TnVedCode;
-            existing.RequiresChestnyZnak = line.RequiresChestnyZnak;
-            existing.RequiresExtraPackaging = line.RequiresExtraPackaging;
+            existing.RequiresChestnyZnak = line.RequiresChestnyZnak!.Value;
+            existing.RequiresExtraPackaging = line.RequiresExtraPackaging!.Value;
         }
 
         await db.SaveChangesAsync(ct);

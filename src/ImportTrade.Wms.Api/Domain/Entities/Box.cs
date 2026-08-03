@@ -58,9 +58,14 @@ public class Box
     public List<Inspection> Inspections { get; set; } = [];
     public List<Photo> Photos { get; set; } = [];
 
+    /// <summary>
+    /// Фактический объём по обмеру. Округление до литра — как и плановый объём в
+    /// OrderLine.CartonVolumeM3, иначе план и факт по одной и той же коробке расходятся
+    /// на разряде округления.
+    /// </summary>
     public decimal? VolumeM3 =>
         LengthCm.HasValue && WidthCm.HasValue && HeightCm.HasValue
-            ? Math.Round(LengthCm.Value * WidthCm.Value * HeightCm.Value / 1_000_000m, 4)
+            ? Math.Round(LengthCm.Value * WidthCm.Value * HeightCm.Value / 1_000_000m, 3)
             : null;
 
     public bool IsMeasured => LengthCm.HasValue && WidthCm.HasValue && HeightCm.HasValue;

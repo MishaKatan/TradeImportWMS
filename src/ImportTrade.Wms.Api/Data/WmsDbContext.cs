@@ -203,7 +203,8 @@ public class WmsDbContext(DbContextOptions<WmsDbContext> options) : DbContext(op
             e.Property(x => x.Source).HasMaxLength(50);
             e.Property(x => x.ExternalId).HasMaxLength(200);
             e.Property(x => x.Type).HasMaxLength(100);
-            e.HasIndex(x => new { x.Source, x.ExternalId }).IsUnique();
+            // Не уникальный: журналируется каждая доставка вебхука, включая повторные.
+            e.HasIndex(x => new { x.Source, x.ExternalId });
         });
 
         // Единый стиль имён колонок: snake_case, как принято в PostgreSQL.

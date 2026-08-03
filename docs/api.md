@@ -126,6 +126,8 @@ Authorization: Bearer <accessToken>
 | `packaging_not_required` | 409 | доп. упаковка не требуется |
 | `already_shipped` | 409 | коробка уже отгружена |
 | `already_loaded` | 409 | коробка уже погружена |
+| `already_in_packaging` | 409 | коробка уже передана упаковщику |
+| `not_in_packaging` | 409 | коробка не передавалась упаковщику |
 | `not_loading` | 409 | машина опломбирована, погрузка закрыта |
 | `empty_shipment` | 409 | в машину не погружено ни одной коробки |
 | `not_sealed` | 409 | машина не опломбирована |
@@ -191,6 +193,17 @@ Authorization: Bearer <accessToken>
 
 Роль: `Admin`. **204**.
 
+### `POST /api/auth/users/{id}/reset-password` — сбросить пароль
+
+Роль: `Admin`.
+
+```json
+{ "newPassword": "NewPassw0rd!" }
+```
+
+**204**. Минимум 8 символов. Смены пароля самим пользователем нет. Уже выданные токены
+продолжают действовать до истечения срока.
+
 ---
 
 ## Приём заявки из ERP
@@ -216,17 +229,17 @@ Authorization: Bearer <accessToken>
       "productName": "遥控警车悍达尼克4*4（充电）", // ОБЯЗАТЕЛЬНО, ≤500
       "productNameRu": "Машина р/у 4x4",     // необязательно, ≤500
       "photoUrl": "https://erp/photos/a.jpg",// необязательно, ≤1000
-      "cartonCount": 5,                      // 0…100 000
-      "unitsPerCarton": 36,                  // 0…1 000 000
-      "cartonLengthCm": 83,                  // необязательно, 0…10 000
+      "cartonCount": 5,                      // ОБЯЗАТЕЛЬНО, 1…100 000
+      "unitsPerCarton": 36,                  // ОБЯЗАТЕЛЬНО, 1…1 000 000
+      "cartonLengthCm": 83,                  // необязательно, 0.01…10 000
       "cartonWidthCm": 34,
       "cartonHeightCm": 85,
-      "cartonGrossWeightKg": 20,             // необязательно, 0…100 000
+      "cartonGrossWeightKg": 20,             // необязательно, 0.001…100 000
       "material": "塑料",                     // необязательно, ≤200
       "specialNote": null,                   // необязательно, ≤1000
       "tnVedCode": "9503007500",             // необязательно, ≤20
-      "requiresChestnyZnak": false,
-      "requiresExtraPackaging": false
+      "requiresChestnyZnak": false,          // ОБЯЗАТЕЛЬНО
+      "requiresExtraPackaging": false        // ОБЯЗАТЕЛЬНО
     }
   ]
 }
@@ -236,17 +249,30 @@ Authorization: Bearer <accessToken>
 
 Присылать не надо: объём коробки, общий объём и общий вес — считаются на нашей стороне.
 
-**Ловушки:**
+**Все обязательные поля проверяются.** Количества и признаки обязательны намеренно: у чисел
+и логических значений нет состояния «не прислали», и забытое поле молча превращалось бы в
+`0` или `false` — заявка принималась бы с 200, а досмотрщик получал план «0 штук» или товар
+уезжал без Честного знака. Теперь отсутствие поля даёт понятный 400:
 
-- `cartonCount` и `unitsPerCarton` — числа, при отсутствии в JSON молча становятся нулём,
-  и заявка примется с 200.
-- `requiresChestnyZnak` и `requiresExtraPackaging` по умолчанию `false`: «не прислали»
-  неотличимо от «не требуется».
-- Превышение длины строкового поля даёт **500**, а не 400: ограничения стоят на уровне базы.
+```json
+{ "status": 400, "errors": {
+  "Lines[0].CartonCount": ["The CartonCount field is required."],
+  "Lines[0].RequiresChestnyZnak": ["The RequiresChestnyZnak field is required."] } }
+```
+
+Превышение длины тоже даёт 400 с именем поля, а не 500:
+
+```json
+{ "status": 400, "errors": {
+  "Lines[0].FactoryArticle": ["The field FactoryArticle must be a string with a maximum length of 100."] } }
+```
 
 Ключ позиции при повторной выгрузке — `erpLineId`, если он пришёл, иначе `factoryArticle`.
 Позиции, пропавшие из новой выгрузки, удаляются, но только если на них не ссылаются
 карточки коробок и строки досмотра.
+
+**Каждая доставка журналируется** в `inbox_messages`, включая повторные: повтор
+перезаписывает заявку, и без записи разобраться, что именно присылала ERP, невозможно.
 
 ---
 
@@ -364,15 +390,29 @@ Authorization: Bearer <accessToken>
 
 1. фиксирует фактическое количество мест и суммарный вес машины;
 2. **создаёт карточки коробок** по фактическому количеству — до этого коробок не существует;
-3. при расхождении с планом заводит акт о несоответствии `BoxCountMismatch`;
-4. кладёт в outbox `DeliveryReceived`.
+3. при расхождении по количеству заводит акт `BoxCountMismatch`;
+4. при выходе веса за допуск заводит акт `WeightMismatch`;
+5. кладёт в outbox `DeliveryReceived`.
 
 После успеха водителя можно отпускать: проставляется `closedAt`, статус `Received`.
 
 Ошибки: `409 not_locked` (акт не взят в работу вами), `409 invalid_status` (повторно закрыть
 нельзя).
 
-Вес с плановым **не сверяется**.
+**Сверка веса.** Плановый вес берётся из заявки: клиент указывает вес брутто одной коробки
+по каждой позиции. Допуск — `Warehouse:WeightTolerancePercent`, по умолчанию 5%. Пример
+текста акта:
+
+```
+Расхождение по весу: план 70.000 кг, факт 95 кг, отклонение 35.7% при допуске 5%.
+```
+
+Если акт покрывает лишь часть мест заявки, плановый вес пересчитывается пропорционально
+количеству мест, и в тексте акта об этом сказано. Если вес коробки в заявке не заполнен,
+сверки не будет.
+
+Расхождение **не блокирует** закрытие акта: факт фиксируется, акт о несоответствии
+создаётся, решение принимается людьми.
 
 ### `GET /api/deliveries/{id}/discrepancies` — акты о несоответствии
 
@@ -460,8 +500,12 @@ Authorization: Bearer <accessToken>
 { "lengthCm": 40, "widthCm": 30, "heightCm": 25 }
 ```
 
-**204**. Каждое значение 0.1…10 000. Объём считается автоматически, округление до 4 знаков.
-Статус коробки `Received → Measured`. В outbox уходит `BoxMeasured`.
+**204**. Каждое значение 0.1…10 000. Объём считается автоматически, округление до литра
+(3 знака) — так же, как плановый объём в заявке, чтобы план и факт не расходились на разряде
+округления. Статус коробки `Received → Measured`. В outbox уходит `BoxMeasured`.
+
+**Статус поставки двигается сам:** первая обмеренная коробка переводит акт в `Measuring`,
+последняя — в `Measured`. Пулы и отменённые коробки не учитываются.
 
 Ошибка: `409 not_marked` — сначала нужен код маркировки.
 
@@ -471,6 +515,26 @@ Authorization: Bearer <accessToken>
 
 Роли: любая складская. **204**. Записывает `storageLocation`, статус `Placed`.
 Сейчас ERP-ответ — заглушка, адрес генерируется детерминированно.
+
+Нужен для коробок, которым доп. упаковка не требуется: у остальных место запрашивается
+автоматически после упаковки.
+
+### `POST /api/boxes/{id}/send-to-packaging` — передать упаковщику
+
+Роли: любая складская. **204**. Статус `AwaitingPackaging`, событие `SentToPackaging`.
+
+При завершении досмотра, где требуется доп. упаковка, передача фиксируется **автоматически** —
+этот вызов нужен для остальных случаев.
+
+Ошибки: `409 already_shipped`, `409 already_in_packaging`.
+
+### `POST /api/boxes/{id}/packaging-complete` — упаковка выполнена
+
+Роли: любая складская. **204**. Статус `Packed`, событие `Packed`, затем **место на складе
+запрашивается у ERP автоматически** — коробка становится `Placed` с заполненным
+`storageLocation`.
+
+Ошибка: `409 not_in_packaging` — коробка не передавалась упаковщику.
 
 ### `POST /api/boxes/pools` — объединить в пул
 
@@ -686,11 +750,17 @@ curl -X POST http://localhost:5000/api/photos -H "Authorization: Bearer $T" \
 **`DeliveryStatus`** — `AwaitingArrival`, `Receiving`, `Received`, `Measuring`, `Measured`,
 `Inspecting`, `Inspected`, `Shipped`
 
-> `Measuring`, `Measured` и `Inspected` объявлены, но **никогда не выставляются**.
-> Реальный путь акта: `AwaitingArrival → Receiving → Received → Inspecting → Shipped`.
+> Реальный путь акта:
+> `AwaitingArrival → Receiving → Received → Measuring → Measured → Inspecting → Shipped`.
+> `Inspected` объявлен, но **никогда не выставляется** — по какому событию поставка считается
+> досмотренной, не определено.
 
 **`BoxStatus`** — `Planned`, `Received`, `Measured`, `AwaitingInspection`, `UnderInspection`,
-`Inspected`, `Discrepancy`, `Pooled`, `Placed`, `Loaded`, `Shipped`, `Cancelled`
+`Inspected`, `Discrepancy`, `Pooled`, `Placed`, `Loaded`, `Shipped`, `Cancelled`,
+`AwaitingPackaging`, `Packed`
+
+> `AwaitingInspection` не используется. Путь коробки:
+> `Received → Measured → UnderInspection → Inspected | Discrepancy | AwaitingPackaging → Packed → Placed → Loaded → Shipped`.
 
 **`BoxKind`** — `Single`, `Pool`
 
@@ -699,7 +769,9 @@ curl -X POST http://localhost:5000/api/photos -H "Authorization: Bearer $T" \
 **`DiscrepancyType`** — `BoxCountMismatch`, `QuantityMismatch`, `Damage`, `UnknownGoods`,
 `WeightMismatch`, `Other`
 
-> `WeightMismatch` объявлен, но нигде не используется: сверки веса нет.
+> `BoxCountMismatch` и `WeightMismatch` создаются автоматически при закрытии приёмки,
+> `QuantityMismatch` — при завершении досмотра. `Damage`, `UnknownGoods` и `Other`
+> заводятся только вручную.
 
 **`DiscrepancyStatus`** — `Open`, `Resolved`, `Rejected`
 
@@ -709,7 +781,8 @@ curl -X POST http://localhost:5000/api/photos -H "Authorization: Bearer $T" \
 
 **`BoxEventType`** — `Created`, `MarkingAssigned`, `MarkingReissued`, `Measured`,
 `InspectionStarted`, `InspectionCompleted`, `DiscrepancyReported`, `ChestnyZnakApplied`,
-`AddedToPool`, `RemovedFromPool`, `Placed`, `Loaded`, `Shipped`, `Cancelled`
+`AddedToPool`, `RemovedFromPool`, `Placed`, `Loaded`, `Shipped`, `Cancelled`,
+`SentToPackaging`, `Packed`
 
 **`OutboxMessageType`** — `DeliveryReceived`, `BoxMeasured`, `InspectionCompleted`,
 `DiscrepancyReported`, `ShipmentDeparted`, `StorageLocationRequested`
@@ -767,6 +840,19 @@ POST /api/inspections/{id}/complete
 
 Порядок важен: `complete` откажет, если не всё подтверждено.
 `extraPackagingRequired` в ответе `start` — сигнал показать сообщение про доп. упаковку.
+
+### Доп. упаковка
+
+Если `extraPackagingRequired` было `true`, после `complete` коробка сама переходит в
+`AwaitingPackaging` — отдельно передавать её не нужно. Когда упаковщик закончил:
+
+```
+POST /api/boxes/{id}/packaging-complete
+```
+
+Место на складе запросится автоматически, коробка станет `Placed` с заполненным
+`storageLocation`. Для коробок без доп. упаковки место запрашивается вручную через
+`POST /api/boxes/{id}/request-location`.
 
 ### Отгрузка
 

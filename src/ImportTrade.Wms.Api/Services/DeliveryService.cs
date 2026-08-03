@@ -15,6 +15,14 @@ public class WarehouseOptions
     /// <summary>Требовать открывать акты строго по порядку внутри заявки.</summary>
     public bool EnforceSequentialDeliveries { get; set; } = true;
     public int DeliveryLockMinutes { get; set; } = 30;
+
+    /// <summary>
+    /// Допустимое отклонение фактического веса машины от планового, в процентах.
+    /// ЗНАЧЕНИЕ ПРЕДВАРИТЕЛЬНОЕ: заказчик подтвердил, что расхождение по весу — причина
+    /// не принимать груз, но величину допуска не назвал. Точного совпадения не бывает
+    /// из-за погрешности весов, поэтому без допуска проверка бессмысленна.
+    /// </summary>
+    public decimal WeightTolerancePercent { get; set; } = 5m;
 }
 
 public interface IDeliveryService
@@ -160,6 +168,8 @@ public class DeliveryService(
             });
         }
 
+        AddWeightDiscrepancyIfNeeded(d, req.TotalWeightKg);
+
         // Создаём карточки коробок под фактическое количество мест.
         // Коды маркировки присваиваются позже, при наклейке этикеток.
         var missing = req.ActualBoxCount - d.Boxes.Count;
@@ -177,6 +187,41 @@ public class DeliveryService(
         }, ct);
 
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Сверка фактического веса машины с плановым. Плановый вес берётся из заявки:
+    /// клиент указывает вес брутто одной коробки по каждой позиции.
+    ///
+    /// Акт может покрывать только часть мест заявки, а состав конкретной машины до маркировки
+    /// неизвестен, поэтому плановый вес пересчитывается пропорционально количеству мест.
+    /// Для акта на всю заявку это точное значение, для частичного — оценка.
+    /// </summary>
+    private void AddWeightDiscrepancyIfNeeded(Delivery d, decimal actualWeightKg)
+    {
+        var orderWeight = d.Order.PlannedGrossWeightKg;
+        var orderBoxes = d.Order.PlannedBoxCount;
+
+        // Вес коробки заполнен не всегда: без него сверять не с чем.
+        if (orderWeight is null or 0 || orderBoxes <= 0 || d.PlannedBoxCount <= 0) return;
+
+        var expected = orderWeight.Value / orderBoxes * d.PlannedBoxCount;
+        if (expected <= 0) return;
+
+        var deviationPercent = Math.Abs(actualWeightKg - expected) / expected * 100m;
+        if (deviationPercent <= _opt.WeightTolerancePercent) return;
+
+        var isPartial = d.PlannedBoxCount != orderBoxes;
+        db.DiscrepancyReports.Add(new DiscrepancyReport
+        {
+            DeliveryId = d.Id,
+            Type = DiscrepancyType.WeightMismatch,
+            Description =
+                $"Расхождение по весу: план {Math.Round(expected, 3)} кг, факт {actualWeightKg} кг, " +
+                $"отклонение {Math.Round(deviationPercent, 1)}% при допуске {_opt.WeightTolerancePercent}%." +
+                (isPartial ? " Плановый вес рассчитан пропорционально количеству мест в акте." : string.Empty),
+            ReportedByUserId = currentUser.Id
+        });
     }
 
     private void EnsureLockedByMe(Delivery d)

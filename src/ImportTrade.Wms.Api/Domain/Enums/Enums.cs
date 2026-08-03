@@ -53,7 +53,9 @@ public enum BoxStatus
     Placed = 9,             // Размещена на складе
     Loaded = 10,            // Погружена в машину
     Shipped = 11,
-    Cancelled = 12
+    Cancelled = 12,
+    AwaitingPackaging = 13, // Передана упаковщику, ждёт доп. упаковки
+    Packed = 14             // Доп. упаковка выполнена, можно запрашивать место
 }
 
 public enum InspectionStatus
@@ -111,7 +113,9 @@ public enum BoxEventType
     Placed = 11,
     Loaded = 12,
     Shipped = 13,
-    Cancelled = 14
+    Cancelled = 14,
+    SentToPackaging = 15,   // Передана упаковщику
+    Packed = 16             // Упаковщик закончил
 }
 
 public enum OutboxMessageType

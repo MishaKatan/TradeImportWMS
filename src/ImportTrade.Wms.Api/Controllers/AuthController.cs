@@ -45,4 +45,16 @@ public class AuthController(IAuthService auth) : ControllerBase
         await auth.ActivateUserAsync(id, ct);
         return NoContent();
     }
+
+    /// <summary>
+    /// Сброс пароля администратором. Пользователь сменить свой пароль пока не может.
+    /// Уже выданные токены продолжают действовать до истечения срока жизни.
+    /// </summary>
+    [HttpPost("users/{id:guid}/reset-password")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> ResetPassword(Guid id, ResetPasswordRequest req, CancellationToken ct)
+    {
+        await auth.ResetPasswordAsync(id, req, ct);
+        return NoContent();
+    }
 }

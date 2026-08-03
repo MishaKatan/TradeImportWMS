@@ -7,35 +7,40 @@ namespace ImportTrade.Wms.Api.Dtos;
 public record LoginRequest([Required] string Login, [Required] string Password);
 public record LoginResponse(string AccessToken, DateTimeOffset ExpiresAt, Guid UserId, string FullName, string Role);
 public record CreateUserRequest([Required] string Login, [Required] string Password, [Required] string FullName, UserRole Role);
+public record ResetPasswordRequest([Required] string NewPassword);
 public record UserDto(Guid Id, string Login, string FullName, string Role, bool IsActive);
 
 // ---------- Приём заявки из ERP ----------
 // Состав полей повторяет выгрузку клиента, см. docs/erp-order-contract.md.
 // Единицы измерения зашиты в имена полей: в исходной таблице они нигде не подписаны.
+// Количества и признаки объявлены nullable намеренно: у int и bool нет состояния
+// «не прислали», и забытое поле молча превращалось бы в 0 или false. С [Required]
+// отсутствие поля даёт понятный 400 с именем поля вместо тихой порчи данных.
+// Длины совпадают с ограничениями базы: без них превышение падало на уровне СУБД с 500.
 public record ErpOrderLineDto(
-    string? ErpLineId,
-    [Required] string FactoryArticle,
-    string? ShippingMark,
-    [Required] string ProductName,
-    string? ProductNameRu,
-    string? PhotoUrl,
-    [Range(0, 100000)] int CartonCount,
-    [Range(0, 1000000)] int UnitsPerCarton,
-    [Range(0, 10000)] decimal? CartonLengthCm,
-    [Range(0, 10000)] decimal? CartonWidthCm,
-    [Range(0, 10000)] decimal? CartonHeightCm,
-    [Range(0, 100000)] decimal? CartonGrossWeightKg,
-    string? Material,
-    string? SpecialNote,
-    string? TnVedCode,
-    bool RequiresChestnyZnak,
-    bool RequiresExtraPackaging);
+    [StringLength(100)] string? ErpLineId,
+    [Required][StringLength(100)] string FactoryArticle,
+    [StringLength(200)] string? ShippingMark,
+    [Required][StringLength(500)] string ProductName,
+    [StringLength(500)] string? ProductNameRu,
+    [StringLength(1000)] string? PhotoUrl,
+    [Required][Range(1, 100000)] int? CartonCount,
+    [Required][Range(1, 1000000)] int? UnitsPerCarton,
+    [Range(0.01, 10000)] decimal? CartonLengthCm,
+    [Range(0.01, 10000)] decimal? CartonWidthCm,
+    [Range(0.01, 10000)] decimal? CartonHeightCm,
+    [Range(0.001, 100000)] decimal? CartonGrossWeightKg,
+    [StringLength(200)] string? Material,
+    [StringLength(1000)] string? SpecialNote,
+    [StringLength(20)] string? TnVedCode,
+    [Required] bool? RequiresChestnyZnak,
+    [Required] bool? RequiresExtraPackaging);
 
 public record ErpOrderWebhookRequest(
-    [Required] string ErpOrderId,
-    [Required] string ClientName,
+    [Required][StringLength(100)] string ErpOrderId,
+    [Required][StringLength(300)] string ClientName,
     DateOnly? ShipmentDate,
-    string? OriginCity,
+    [StringLength(200)] string? OriginCity,
     [Required] List<ErpOrderLineDto> Lines);
 
 // ---------- Поставки (акты) ----------

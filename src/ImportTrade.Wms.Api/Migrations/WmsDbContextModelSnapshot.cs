@@ -401,8 +401,7 @@ namespace ImportTrade.Wms.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Source", "ExternalId")
-                        .IsUnique();
+                    b.HasIndex("Source", "ExternalId");
 
                     b.ToTable("inbox_messages", (string)null);
                 });

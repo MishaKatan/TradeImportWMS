@@ -56,6 +56,29 @@ public class BoxesController(IBoxService boxes) : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Передача коробки упаковщику на доп. упаковку. При завершении досмотра, где доп. упаковка
+    /// требуется, передача фиксируется автоматически — этот вызов нужен для остальных случаев.
+    /// </summary>
+    [HttpPost("{id:guid}/send-to-packaging")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public async Task<IActionResult> SendToPackaging(Guid id, CancellationToken ct)
+    {
+        await boxes.SendToPackagingAsync(id, ct);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Упаковщик закончил доп. упаковку. Место на складе запрашивается у ERP здесь же.
+    /// </summary>
+    [HttpPost("{id:guid}/packaging-complete")]
+    [Authorize(Roles = Roles.AnyWarehouse)]
+    public async Task<IActionResult> CompletePackaging(Guid id, CancellationToken ct)
+    {
+        await boxes.CompletePackagingAsync(id, ct);
+        return NoContent();
+    }
+
     /// <summary>Объединение коробок в пул после переупаковки.</summary>
     [HttpPost("pools")]
     [Authorize(Roles = Roles.AnyWarehouse)]
