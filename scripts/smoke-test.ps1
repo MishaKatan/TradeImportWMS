@@ -165,8 +165,11 @@ Ok '409 delivery_locked'
 
 # ---------------------------------------------------------------- 4. Закрыть приёмку
 Step 'Закрыть акт: 16 мест при плане 15, вес 480 кг'
+# Плановый вес акта: 355 кг по заявке на 20 мест, акт на 15 -> 266.25 кг.
+# Берём вес в пределах допуска 2%, чтобы основной сценарий не порождал акт по весу:
+# отдельная проверка расхождения по весу идёт ниже.
 Api POST "/api/deliveries/$deliveryId/close-receiving" -Token $keeper -Expect 204 `
-    -Body @{ actualBoxCount = 16; totalWeightKg = 480; comment = 'Приехало на одно место больше плана' } `
+    -Body @{ actualBoxCount = 16; totalWeightKg = 268; comment = 'Приехало на одно место больше плана' } `
     -What 'POST close-receiving' | Out-Null
 Ok 'акт закрыт, водителя можно отпускать'
 
@@ -176,12 +179,15 @@ Assert ($null -ne $boxMismatch) 'акт о несоответствии по к�
 Assert ($boxMismatch.plannedValue -eq 15 -and $boxMismatch.actualValue -eq 16) `
     "в акте зафиксировано план 15 / факт 16"
 
+$weightMismatch = @($discr) | Where-Object { $_.type -eq 'WeightMismatch' }
+Assert ($weightMismatch.Count -eq 0) 'вес в пределах допуска 2% — акта по весу нет'
+
 # ---------------------------------------------------------------- 5. Карточки коробок
 Step 'Проверить карточки коробок'
 $detail = Api GET "/api/deliveries/$deliveryId" -Token $keeper
 Assert (@($detail.boxes).Count -eq 16) "создано 16 карточек коробок"
-Assert ([decimal]$detail.averageBoxWeightKg -eq [decimal]30) `
-    "средний вес места 30 кг (оценка 480/16, в базе не хранится)"
+Assert ([decimal]$detail.averageBoxWeightKg -eq [decimal]'16.75') `
+    "средний вес места 16.75 кг (оценка 268/16, в базе не хранится)"
 
 $boxes = @($detail.boxes)
 $boxId = $boxes[0].id
@@ -303,6 +309,32 @@ Step 'Проверить статус коробки'
 $box = Api GET "/api/boxes/$boxId" -Token $keeper
 Assert ($box.status -eq 'Shipped') "статус коробки Shipped"
 
+# ---------------------------------------------------------------- 19b. Правило по весу
+Step 'Расхождение по весу: груз принимаем, но сообщаем в ERP'
+$weightOrder = Api POST '/api/integration/erp/orders' -What 'вебхук тестовой заявки' -Body @{
+    erpOrderId = 'SMOKE-WEIGHT'
+    clientName = 'ALINA'
+    lines      = @(@{
+        erpLineId = 'L1'; factoryArticle = 'SW-1'; productName = 'Тестовый товар'
+        cartonCount = 4; unitsPerCarton = 10; cartonGrossWeightKg = 25
+        requiresChestnyZnak = $false; requiresExtraPackaging = $false
+    })
+}
+$wDelivery = Api POST '/api/deliveries' -Token $keeper -Expect 201 `
+    -Body @{ orderId = $weightOrder.orderId; plannedBoxCount = 0 } -What 'акт под тестовую заявку'
+Api POST "/api/deliveries/$($wDelivery.id)/open" -Token $keeper -Expect 204 -What 'open' | Out-Null
+
+# План 4 x 25 = 100 кг, факт 112 кг — отклонение 12% при допуске 2%.
+Api POST "/api/deliveries/$($wDelivery.id)/close-receiving" -Token $keeper -Expect 204 `
+    -Body @{ actualBoxCount = 4; totalWeightKg = 112 } -What 'close-receiving с перевесом' | Out-Null
+
+$wDetail = Api GET "/api/deliveries/$($wDelivery.id)" -Token $keeper
+Assert (@($wDetail.boxes).Count -eq 4) 'груз принят на склад: карточки коробок созданы'
+
+$wDiscr = Api GET "/api/deliveries/$($wDelivery.id)/discrepancies" -Token $keeper
+$wm = @($wDiscr) | Where-Object { $_.type -eq 'WeightMismatch' } | Select-Object -First 1
+Assert ($null -ne $wm) 'при отклонении 12% составлен акт WeightMismatch'
+
 # ---------------------------------------------------------------- 20. Outbox
 Step 'Проверить, что сообщения ушли в ERP через outbox'
 if (-not $PgContainer) {
@@ -316,10 +348,12 @@ if (-not $PgContainer) {
         $rows = @($rows | Where-Object { $_.Trim() })
         Assert ($rows.Count -gt 0) "в outbox записано сообщений: $($rows.Count)"
         foreach ($r in $rows) { Write-Host "          $r" -ForegroundColor DarkGray }
-        $expected = @('1', '2', '3', '5')   # DeliveryReceived, BoxMeasured, InspectionCompleted, ShipmentDeparted
+        # DeliveryReceived, BoxMeasured, InspectionCompleted, DiscrepancyReported, ShipmentDeparted
+        $expected = @('1', '2', '3', '4', '5')
         $types = @($rows | ForEach-Object { $_.Split('|')[0] })
         $missing = @($expected | Where-Object { $types -notcontains $_ })
-        Assert ($missing.Count -eq 0) 'в outbox есть DeliveryReceived, BoxMeasured, InspectionCompleted, ShipmentDeparted'
+        Assert ($missing.Count -eq 0) `
+            'в outbox есть DeliveryReceived, BoxMeasured, InspectionCompleted, DiscrepancyReported, ShipmentDeparted'
         # Фоновый обработчик просыпается раз в 5 секунд — даём ему время доставить всё.
         $deadline = (Get-Date).AddSeconds(20)
         do {

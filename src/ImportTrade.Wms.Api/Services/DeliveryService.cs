@@ -18,11 +18,10 @@ public class WarehouseOptions
 
     /// <summary>
     /// Допустимое отклонение фактического веса машины от планового, в процентах.
-    /// ЗНАЧЕНИЕ ПРЕДВАРИТЕЛЬНОЕ: заказчик подтвердил, что расхождение по весу — причина
-    /// не принимать груз, но величину допуска не назвал. Точного совпадения не бывает
-    /// из-за погрешности весов, поэтому без допуска проверка бессмысленна.
+    /// Согласовано с заказчиком: до 2% — норма, больше — сообщаем в ERP.
+    /// Груз принимается на склад в любом случае, отказа в приёмке по весу нет.
     /// </summary>
-    public decimal WeightTolerancePercent { get; set; } = 5m;
+    public decimal WeightTolerancePercent { get; set; } = 2m;
 }
 
 public interface IDeliveryService
@@ -168,7 +167,7 @@ public class DeliveryService(
             });
         }
 
-        AddWeightDiscrepancyIfNeeded(d, req.TotalWeightKg);
+        await ReportWeightDeviationIfNeededAsync(d, req.TotalWeightKg, ct);
 
         // Создаём карточки коробок под фактическое количество мест.
         // Коды маркировки присваиваются позже, при наклейке этикеток.
@@ -193,11 +192,15 @@ public class DeliveryService(
     /// Сверка фактического веса машины с плановым. Плановый вес берётся из заявки:
     /// клиент указывает вес брутто одной коробки по каждой позиции.
     ///
+    /// Груз принимается на склад в любом случае — отказа в приёмке по весу нет.
+    /// При отклонении сверх допуска составляется акт о несоответствии и уходит сообщение в ERP:
+    /// решение по расхождению принимает та сторона, а не склад.
+    ///
     /// Акт может покрывать только часть мест заявки, а состав конкретной машины до маркировки
     /// неизвестен, поэтому плановый вес пересчитывается пропорционально количеству мест.
     /// Для акта на всю заявку это точное значение, для частичного — оценка.
     /// </summary>
-    private void AddWeightDiscrepancyIfNeeded(Delivery d, decimal actualWeightKg)
+    private async Task ReportWeightDeviationIfNeededAsync(Delivery d, decimal actualWeightKg, CancellationToken ct)
     {
         var orderWeight = d.Order.PlannedGrossWeightKg;
         var orderBoxes = d.Order.PlannedBoxCount;
@@ -212,16 +215,34 @@ public class DeliveryService(
         if (deviationPercent <= _opt.WeightTolerancePercent) return;
 
         var isPartial = d.PlannedBoxCount != orderBoxes;
+        var plannedRounded = Math.Round(expected, 3);
+        var deviationRounded = Math.Round(deviationPercent, 2);
+
         db.DiscrepancyReports.Add(new DiscrepancyReport
         {
             DeliveryId = d.Id,
             Type = DiscrepancyType.WeightMismatch,
             Description =
-                $"Расхождение по весу: план {Math.Round(expected, 3)} кг, факт {actualWeightKg} кг, " +
-                $"отклонение {Math.Round(deviationPercent, 1)}% при допуске {_opt.WeightTolerancePercent}%." +
+                $"Расхождение по весу: план {plannedRounded} кг, факт {actualWeightKg} кг, " +
+                $"отклонение {deviationRounded}% при допуске {_opt.WeightTolerancePercent}%. " +
+                "Груз принят на склад, расхождение передано в ERP." +
                 (isPartial ? " Плановый вес рассчитан пропорционально количеству мест в акте." : string.Empty),
             ReportedByUserId = currentUser.Id
         });
+
+        await erp.EnqueueAsync(OutboxMessageType.DiscrepancyReported, new
+        {
+            deliveryId = d.Id,
+            actNumber = d.ActNumber,
+            type = nameof(DiscrepancyType.WeightMismatch),
+            plannedWeightKg = plannedRounded,
+            actualWeightKg,
+            deviationPercent = deviationRounded,
+            tolerancePercent = _opt.WeightTolerancePercent,
+            // Для частичного акта плановый вес — оценка по доле мест, а не точное значение.
+            plannedWeightIsEstimate = isPartial,
+            accepted = true
+        }, ct);
     }
 
     private void EnsureLockedByMe(Delivery d)
