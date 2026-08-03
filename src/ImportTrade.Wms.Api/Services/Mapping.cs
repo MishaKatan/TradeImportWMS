@@ -17,7 +17,8 @@ public static class Mapping
 
     public static BoxListItemDto ToListItem(Box b) => new(
         b.Id, b.MarkingCode, b.Status.ToString(), b.Kind.ToString(),
-        b.LengthCm, b.WidthCm, b.HeightCm, b.VolumeM3, b.StorageLocation, b.ParentBoxId);
+        b.LengthCm, b.WidthCm, b.HeightCm, b.VolumeM3, b.StorageLocation, b.ParentBoxId,
+        b.OrderLineId, b.OrderLine?.FactoryArticle);
 
     public static InspectionItemDto ToDto(InspectionItem i) => new(
         i.Id, i.OrderLineId, i.OrderLine?.ProductName ?? "", i.OrderLine?.PhotoUrl,

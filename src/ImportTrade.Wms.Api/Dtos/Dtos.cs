@@ -77,7 +77,8 @@ public record CloseReceivingRequest(
 public record BoxListItemDto(
     Guid Id, string? MarkingCode, string Status, string Kind,
     decimal? LengthCm, decimal? WidthCm, decimal? HeightCm, decimal? VolumeM3,
-    string? StorageLocation, Guid? ParentBoxId);
+    string? StorageLocation, Guid? ParentBoxId,
+    Guid? OrderLineId, string? FactoryArticle);
 
 public record BoxDetailDto(
     Guid Id, Guid DeliveryId, string ActNumber, string? MarkingCode, string Status, string Kind,
@@ -88,7 +89,13 @@ public record BoxDetailDto(
 
 public record BoxEventDto(long Id, string Type, string? PayloadJson, Guid UserId, DateTimeOffset OccurredAt);
 
-public record AssignMarkingRequest([Required] string MarkingCode);
+/// <summary>
+/// Наклейка этикетки. <paramref name="OrderLineId"/> привязывает коробку к позиции заявки:
+/// формат выгрузки гарантирует, что в коробке лежит ровно один артикул. Поле необязательное —
+/// если артикул на момент маркировки неизвестен, коробка остаётся непривязанной,
+/// и досмотрщику будет показан весь состав заявки.
+/// </summary>
+public record AssignMarkingRequest([Required] string MarkingCode, Guid? OrderLineId);
 public record ReissueMarkingRequest([Required] string NewMarkingCode, [Required] string Reason);
 public record SetDimensionsRequest(
     [Range(0.1, 10000)] decimal LengthCm,

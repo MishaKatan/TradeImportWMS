@@ -47,7 +47,7 @@ public class DeliveryRepository(WmsDbContext db) : IDeliveryRepository
     public Task<Delivery?> GetWithBoxesAsync(Guid id, CancellationToken ct = default) =>
         db.Deliveries
             .Include(d => d.Order).ThenInclude(o => o.Lines)
-            .Include(d => d.Boxes)
+            .Include(d => d.Boxes).ThenInclude(b => b.OrderLine)
             .FirstOrDefaultAsync(d => d.Id == id, ct);
 
     public Task<List<Delivery>> ListOpenAsync(CancellationToken ct = default) =>

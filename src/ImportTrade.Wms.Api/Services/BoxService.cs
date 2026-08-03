@@ -58,13 +58,45 @@ public class BoxService(
         if (await boxes.MarkingCodeExistsAsync(code, ct))
             throw AppException.Conflict("code_taken", "Этот код уже присвоен другой коробке");
 
+        if (req.OrderLineId.HasValue)
+            await BindToOrderLineAsync(box, req.OrderLineId.Value, ct);
+
         box.MarkingCode = code;
         if (box.Status == BoxStatus.Planned) box.Status = BoxStatus.Received;
 
         db.BoxMarkings.Add(new BoxMarking { BoxId = box.Id, MarkingCode = code, AssignedByUserId = currentUser.Id });
-        AddEvent(box.Id, BoxEventType.MarkingAssigned, new { code });
+        AddEvent(box.Id, BoxEventType.MarkingAssigned, new { code, orderLineId = req.OrderLineId });
 
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Привязка коробки к позиции заявки. В выгрузке клиента одна строка — это один заводской
+    /// артикул, разложенный по одинаковым коробкам, поэтому коробка принадлежит ровно одной позиции.
+    /// Благодаря привязке досмотрщику показывается одна позиция вместо всего состава заявки.
+    /// </summary>
+    private async Task BindToOrderLineAsync(Box box, Guid orderLineId, CancellationToken ct)
+    {
+        var line = await db.OrderLines.FirstOrDefaultAsync(l => l.Id == orderLineId, ct)
+                   ?? throw AppException.NotFound("Позиция заявки");
+
+        var orderId = await db.Deliveries
+            .Where(d => d.Id == box.DeliveryId)
+            .Select(d => d.OrderId)
+            .FirstAsync(ct);
+
+        if (line.OrderId != orderId)
+            throw AppException.Conflict("line_from_other_order",
+                "Позиция относится к другой заявке");
+
+        // Коробок по позиции не может быть больше, чем заявил клиент.
+        // Считаем по всей заявке: позиция может приехать несколькими машинами.
+        var alreadyBound = await db.Boxes.CountAsync(b => b.OrderLineId == orderLineId && b.Id != box.Id, ct);
+        if (alreadyBound >= line.CartonCount)
+            throw AppException.Conflict("line_boxes_exceeded",
+                $"По позиции {line.FactoryArticle} уже промаркировано {alreadyBound} коробок из {line.CartonCount} заявленных");
+
+        box.OrderLineId = orderLineId;
     }
 
     /// <summary>
