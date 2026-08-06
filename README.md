@@ -10,6 +10,7 @@ ASP.NET Core на .NET 10, PostgreSQL, EF Core с миграциями, Swagger 
 | [docs/architecture.md](docs/architecture.md) | как устроена система, из чего состоит, какие решения приняты и почему |
 | [docs/api.md](docs/api.md) | подробный справочник API для фронтенда: все эндпоинты, схемы, коды ошибок, сценарии экранов |
 | [docs/erp-order-contract.md](docs/erp-order-contract.md) | контракт заявки от ERP на основе реальной выгрузки клиента |
+| [docs/backlog-audit.md](docs/backlog-audit.md) | разбор задач от аналитика: что готово, что заблокировано, устройство офлайн-режима |
 | [docs/open-questions.md](docs/open-questions.md) | нерешённые вопросы: где поведение расходится с процессом и что заблокировано |
 | [docs/questions-for-client.md](docs/questions-for-client.md) | те же вопросы в формулировках для заказчика, без технических деталей |
 | [docs/AGENTS.md](docs/AGENTS.md) | правила, которые нельзя нарушать без согласования |
