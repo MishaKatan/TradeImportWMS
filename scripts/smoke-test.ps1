@@ -313,7 +313,14 @@ $box2 = Api GET "/api/boxes/$otherBoxId" -Token $inspector
 Assert ($box2.status -eq 'AwaitingPackaging') 'коробка передана упаковщику'
 Assert ([string]::IsNullOrEmpty($box2.storageLocation)) 'место пока не запрашивалось — ждём упаковку'
 
-Api POST "/api/boxes/$otherBoxId/packaging-complete" -Token $inspector -Expect 204 `
+Step 'НЕГАТИВ: упаковку закрывает только упаковщик'
+Api POST "/api/boxes/$otherBoxId/packaging-complete" -Token $inspector -Expect 403 `
+    -What 'POST packaging-complete под inspector' | Out-Null
+Ok '403 — досмотрщику операция упаковщика недоступна'
+
+Step 'Упаковщик закончил доп. упаковку'
+$packer = Login 'packer'
+Api POST "/api/boxes/$otherBoxId/packaging-complete" -Token $packer -Expect 204 `
     -What 'POST packaging-complete' | Out-Null
 $box2 = Api GET "/api/boxes/$otherBoxId" -Token $inspector
 Assert ($box2.status -eq 'Placed') 'после упаковки коробка размещена'

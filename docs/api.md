@@ -166,7 +166,9 @@ Authorization: Bearer <accessToken>
 
 Ошибки: `401 invalid_credentials`, `403 user_disabled`.
 
-Демонстрационные учётки, пароль у всех `Passw0rd!`: `admin`, `keeper`, `inspector`, `manager`.
+Демонстрационные учётки, пароль у всех `Passw0rd!`:
+`admin`, `keeper` (кладовщик), `inspector` (досмотрщик), `packer` (упаковщик),
+`manager` (руководитель склада).
 
 ### `GET /api/auth/users` — список пользователей
 
@@ -848,7 +850,11 @@ curl -X POST http://localhost:5000/api/photos -H "Authorization: Bearer $T" \
 
 ## Перечисления
 
-**`UserRole`** — `Admin`, `Storekeeper`, `Inspector`, `WarehouseManager`
+**`UserRole`** — `Admin`, `Storekeeper`, `Inspector`, `Packer`, `WarehouseManager`
+
+> Работа передаётся по цепочке: кладовщик → досмотрщик → упаковщик. Перевыпуск QR,
+> объединение в пул и завершение доп. упаковки доступны **только** роли `Packer`
+> (и `Admin`). Роль погрузчика пока не заведена.
 
 **`DeliveryStatus`** — `AwaitingArrival`, `Receiving`, `Received`, `Measuring`, `Measured`,
 `Inspecting`, `Inspected`, `Shipped`

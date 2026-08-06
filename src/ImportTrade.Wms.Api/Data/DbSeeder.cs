@@ -19,6 +19,7 @@ public static class DbSeeder
                 new User { Login = "admin", FullName = "Администратор", Role = UserRole.Admin, PasswordHash = hash },
                 new User { Login = "keeper", FullName = "Кладовщик Ли", Role = UserRole.Storekeeper, PasswordHash = hash },
                 new User { Login = "inspector", FullName = "Досмотрщик Ван", Role = UserRole.Inspector, PasswordHash = hash },
+                new User { Login = "packer", FullName = "Упаковщик Чэнь", Role = UserRole.Packer, PasswordHash = hash },
                 new User { Login = "manager", FullName = "Руководитель склада", Role = UserRole.WarehouseManager, PasswordHash = hash });
             await db.SaveChangesAsync(ct);
         }

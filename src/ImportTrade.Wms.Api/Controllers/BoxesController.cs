@@ -44,9 +44,12 @@ public class BoxesController(IBoxService boxes) : ControllerBase
         return NoContent();
     }
 
-    /// <summary>Перевыпуск QR. Коробка остаётся прежней, меняется только этикетка.</summary>
+    /// <summary>
+    /// Перевыпуск QR. Коробка остаётся прежней, меняется только этикетка.
+    /// Зона упаковщика: код перевыпускается после переупаковки.
+    /// </summary>
     [HttpPost("{id:guid}/marking/reissue")]
-    [Authorize(Roles = Roles.AnyWarehouse)]
+    [Authorize(Roles = Roles.PackerOrAdmin)]
     public async Task<IActionResult> ReissueMarking(Guid id, ReissueMarkingRequest req, CancellationToken ct)
     {
         await boxes.ReissueMarkingAsync(id, req, ct);
@@ -76,7 +79,7 @@ public class BoxesController(IBoxService boxes) : ControllerBase
     /// требуется, передача фиксируется автоматически — этот вызов нужен для остальных случаев.
     /// </summary>
     [HttpPost("{id:guid}/send-to-packaging")]
-    [Authorize(Roles = Roles.AnyWarehouse)]
+    [Authorize(Roles = Roles.InspectorOrAdmin)]
     public async Task<IActionResult> SendToPackaging(Guid id, CancellationToken ct)
     {
         await boxes.SendToPackagingAsync(id, ct);
@@ -87,16 +90,16 @@ public class BoxesController(IBoxService boxes) : ControllerBase
     /// Упаковщик закончил доп. упаковку. Место на складе запрашивается у ERP здесь же.
     /// </summary>
     [HttpPost("{id:guid}/packaging-complete")]
-    [Authorize(Roles = Roles.AnyWarehouse)]
+    [Authorize(Roles = Roles.PackerOrAdmin)]
     public async Task<IActionResult> CompletePackaging(Guid id, CancellationToken ct)
     {
         await boxes.CompletePackagingAsync(id, ct);
         return NoContent();
     }
 
-    /// <summary>Объединение коробок в пул после переупаковки.</summary>
+    /// <summary>Объединение коробок в пул после переупаковки. Зона упаковщика.</summary>
     [HttpPost("pools")]
-    [Authorize(Roles = Roles.AnyWarehouse)]
+    [Authorize(Roles = Roles.PackerOrAdmin)]
     public async Task<IActionResult> CreatePool(CreatePoolRequest req, CancellationToken ct)
     {
         var id = await boxes.CreatePoolAsync(req, ct);
@@ -104,7 +107,7 @@ public class BoxesController(IBoxService boxes) : ControllerBase
     }
 
     [HttpPost("pools/{id:guid}/dissolve")]
-    [Authorize(Roles = Roles.AnyWarehouse)]
+    [Authorize(Roles = Roles.PackerOrAdmin)]
     public async Task<IActionResult> DissolvePool(Guid id, CancellationToken ct)
     {
         await boxes.DissolvePoolAsync(id, ct);
@@ -116,7 +119,7 @@ public class BoxesController(IBoxService boxes) : ControllerBase
     /// пул закрывается.
     /// </summary>
     [HttpPost("{id:guid}/remove-from-pool")]
-    [Authorize(Roles = Roles.AnyWarehouse)]
+    [Authorize(Roles = Roles.PackerOrAdmin)]
     public async Task<IActionResult> RemoveFromPool(Guid id, CancellationToken ct)
     {
         await boxes.RemoveFromPoolAsync(id, ct);
