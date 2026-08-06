@@ -13,7 +13,9 @@ namespace ImportTrade.Wms.Api.Services;
 public interface IBoxService
 {
     Task<BoxDetailDto> GetAsync(Guid id, CancellationToken ct = default);
-    Task<BoxDetailDto> GetByMarkingCodeAsync(string code, CancellationToken ct = default);
+    Task<BoxDetailDto> GetByMarkingCodeAsync(string code, bool resolvePool = false, CancellationToken ct = default);
+    Task<List<BoxListItemDto>> ListAsync(BoxFilter filter, CancellationToken ct = default);
+    Task RemoveFromPoolAsync(Guid boxId, CancellationToken ct = default);
     Task AssignMarkingAsync(Guid boxId, AssignMarkingRequest req, CancellationToken ct = default);
     Task ReissueMarkingAsync(Guid boxId, ReissueMarkingRequest req, CancellationToken ct = default);
     Task SetDimensionsAsync(Guid boxId, SetDimensionsRequest req, CancellationToken ct = default);
@@ -31,18 +33,96 @@ public class BoxService(
     IErpGateway erp,
     IMarkingCodeValidator markingValidator) : IBoxService
 {
+    /// <summary>Верхняя граница выдачи списка: экран всё равно столько не покажет.</summary>
+    private const int MaxPageSize = 500;
+
     public async Task<BoxDetailDto> GetAsync(Guid id, CancellationToken ct = default)
     {
         var box = await boxes.GetFullAsync(id, ct) ?? throw AppException.NotFound("Коробка");
         return await MapAsync(box, ct);
     }
 
-    public async Task<BoxDetailDto> GetByMarkingCodeAsync(string code, CancellationToken ct = default)
+    /// <summary>
+    /// Поиск коробки по отсканированному коду.
+    /// <paramref name="resolvePool"/> — вернуть пул, если отсканирован код вложенной коробки:
+    /// при погрузке едет пул целиком, а на коробке внутри остался её собственный код.
+    /// </summary>
+    public async Task<BoxDetailDto> GetByMarkingCodeAsync(string code, bool resolvePool = false, CancellationToken ct = default)
     {
         var box = await boxes.GetByMarkingCodeAsync(code, ct)
                   ?? throw AppException.NotFound($"Коробка с кодом {code}");
+
+        if (resolvePool && box.ParentBoxId.HasValue)
+            box = await boxes.GetFullAsync(box.ParentBoxId.Value, ct) ?? box;
+
         return await MapAsync(box, ct);
     }
+
+    /// <summary>
+    /// Список коробок с фильтрами — основа рабочих экранов: задание упаковщику
+    /// (статус AwaitingPackaging), задание погрузчику (размещённые по поставке),
+    /// экран маркировки (коробки акта без кода).
+    /// </summary>
+    public async Task<List<BoxListItemDto>> ListAsync(BoxFilter filter, CancellationToken ct = default)
+    {
+        var q = db.Boxes.Include(b => b.OrderLine).AsQueryable();
+
+        if (filter.DeliveryId.HasValue) q = q.Where(b => b.DeliveryId == filter.DeliveryId.Value);
+        if (filter.Status.HasValue) q = q.Where(b => b.Status == filter.Status.Value);
+        if (filter.Kind.HasValue) q = q.Where(b => b.Kind == filter.Kind.Value);
+        if (filter.ParentBoxId.HasValue) q = q.Where(b => b.ParentBoxId == filter.ParentBoxId.Value);
+        if (filter.Marked.HasValue)
+            q = filter.Marked.Value ? q.Where(b => b.MarkingCode != null) : q.Where(b => b.MarkingCode == null);
+
+        var list = await q
+            .OrderBy(b => b.CreatedAt)
+            .Take(Math.Clamp(filter.Take, 1, MaxPageSize))
+            .ToListAsync(ct);
+
+        return list.Select(Mapping.ToListItem).ToList();
+    }
+
+    /// <summary>
+    /// Изъятие одной коробки из пула. Пул сохраняется; если внутри не осталось ни одной
+    /// коробки, он закрывается — пустой пул отгружать нечем, а собрать в него заново нельзя.
+    /// </summary>
+    public async Task RemoveFromPoolAsync(Guid boxId, CancellationToken ct = default)
+    {
+        var box = await db.Boxes.FirstOrDefaultAsync(b => b.Id == boxId, ct)
+                  ?? throw AppException.NotFound("Коробка");
+
+        if (box.ParentBoxId is null)
+            throw AppException.Conflict("not_pooled", "Коробка не входит в пул");
+
+        var pool = await db.Boxes.Include(p => p.ChildBoxes)
+            .FirstAsync(p => p.Id == box.ParentBoxId.Value, ct);
+
+        if (pool.Status is BoxStatus.Loaded or BoxStatus.Shipped)
+            throw AppException.Conflict("already_shipped", "Пул уже погружен, изымать коробку нельзя");
+
+        var poolId = pool.Id;
+        box.ParentBoxId = null;
+        box.Status = RestoreStatusAfterPool(box);
+        AddEvent(box.Id, BoxEventType.RemovedFromPool, new { poolId });
+
+        // Изъяли последнюю — пул перестаёт существовать как грузовое место.
+        if (pool.ChildBoxes.All(c => c.Id == box.Id))
+        {
+            pool.Status = BoxStatus.Cancelled;
+            AddEvent(poolId, BoxEventType.Cancelled, new { reason = "Из пула изъята последняя коробка" });
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Статус коробки после выхода из пула: возвращаем то, что было до вложения.
+    /// Размещённая на складе остаётся размещённой, обмеренная — обмеренной.
+    /// </summary>
+    private static BoxStatus RestoreStatusAfterPool(Box box) =>
+        box.StorageLocation is not null ? BoxStatus.Placed
+        : box.IsMeasured ? BoxStatus.Measured
+        : BoxStatus.Received;
 
     /// <summary>Наклейка этикетки: присвоение коробке кода из внешней системы маркировки.</summary>
     public async Task AssignMarkingAsync(Guid boxId, AssignMarkingRequest req, CancellationToken ct = default)
@@ -190,7 +270,7 @@ public class BoxService(
         foreach (var child in pool.ChildBoxes)
         {
             child.ParentBoxId = null;
-            child.Status = child.IsMeasured ? BoxStatus.Measured : BoxStatus.Received;
+            child.Status = RestoreStatusAfterPool(child);
             AddEvent(child.Id, BoxEventType.RemovedFromPool, new { poolId });
         }
 

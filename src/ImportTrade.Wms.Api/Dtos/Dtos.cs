@@ -95,6 +95,18 @@ public record BoxDetailDto(
 public record BoxEventDto(long Id, string Type, string? PayloadJson, Guid UserId, DateTimeOffset OccurredAt);
 
 /// <summary>
+/// Фильтры списка коробок. Все поля необязательны и складываются по «и».
+/// <paramref name="Marked"/>: true — только с присвоенным кодом, false — только без кода.
+/// </summary>
+public record BoxFilter(
+    Guid? DeliveryId = null,
+    BoxStatus? Status = null,
+    BoxKind? Kind = null,
+    bool? Marked = null,
+    Guid? ParentBoxId = null,
+    int Take = 200);
+
+/// <summary>
 /// Наклейка этикетки. Товар в коробке здесь не указывается: кладовщик его не знает —
 /// коробки приходят закрытыми, содержимое определяет досмотрщик при вскрытии.
 /// </summary>
